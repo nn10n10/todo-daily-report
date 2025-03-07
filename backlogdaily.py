@@ -16,6 +16,8 @@ from backlogServer import BacklogService
 
 class SettingsDialog(QDialog):
     """バックログの設定を管理するダイアログ"""
+class SettingsDialog(QDialog):
+    """バックログの設定を管理するダイアログ"""
     def __init__(self, parent=None):
         super(SettingsDialog, self).__init__(parent)
         self.settings_pairs = []
@@ -35,12 +37,15 @@ class SettingsDialog(QDialog):
         layout.addWidget(label)
         
         # 設定テーブル
-        self.table = QTableWidget(0, 3)  # 行数0, 列数3 (URL, APIキー, 削除ボタン用)
-        self.table.setHorizontalHeaderLabels(['Backlog URL', 'API Key', ''])
+        self.table = QTableWidget(0, 5)  # 行数0, 列数5 (名前, URL, APIキー, 無効チェックボックス, 削除ボタン用)
+        self.table.setHorizontalHeaderLabels(['Name', 'Backlog URL', 'API Key', '無効', ''])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Fixed)
-        self.table.setColumnWidth(2, 60)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Fixed)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
+        self.table.setColumnWidth(3, 60)
+        self.table.setColumnWidth(4, 60)
         layout.addWidget(self.table)
         
         # 追加ボタン
@@ -55,6 +60,7 @@ class SettingsDialog(QDialog):
         layout.addWidget(buttons)
         
         self.setLayout(layout)
+
         
     def loadSettings(self):
         """settings.pyから設定を読み込む"""
@@ -67,41 +73,67 @@ class SettingsDialog(QDialog):
         with open(settings_path, 'r', encoding='utf-8') as file:
             content = file.read()
         
-        # URLとAPIキーのペアを抽出
-        url_pattern = r'BACKLOG_BASE_URL\s*=\s*"([^"]*)"'
-        key_pattern = r'BACKLOG_API_KEY\s*=\s*"([^"]*)"'
+        # BACKLOG_CREDENTIALSリストを抽出
+        # リスト全体を文字列として取得
+        credentials_pattern = r'BACKLOG_CREDENTIALS\s*=\s*\[(.*?)\]'
+        credentials_match = re.search(credentials_pattern, content, re.DOTALL)
         
-        urls = re.findall(url_pattern, content)
-        keys = re.findall(key_pattern, content)    
+        if not credentials_match:
+            return
         
-        for i in range(min(len(urls), len(keys))):
-            self.settings_pairs.append((urls[i], keys[i]))
+        credentials_str = credentials_match.group(1)
+        
+        # 各資格情報エントリを抽出
+        entry_pattern = r'\{\s*\'name\'\s*:\s*"([^"]*)"\s*,\s*\'base_url\'\s*:\s*"([^"]*)"\s*,\s*\'api_key\'\s*:\s*"([^"]*)"\s*(?:,\s*\'disabled\'\s*:\s*(True|False))?\s*\}'
+        entries = re.findall(entry_pattern, credentials_str)
+        
+        # 設定ペアをクリアして新しいデータで更新
+        self.settings_pairs = []
+        
+        for entry in entries:
+            name, url, key = entry[0], entry[1], entry[2]
+            disabled = True if entry[3] == 'True' else False
+            self.settings_pairs.append((name, url, key, disabled))
         
         # テーブルに表示
         self.updateTable()
-        
+    
     def updateTable(self):
         """テーブルを現在の設定で更新"""
         self.table.setRowCount(len(self.settings_pairs))
         
-        for row, (url, key) in enumerate(self.settings_pairs):
+        for row, (name, url, key, disabled) in enumerate(self.settings_pairs):
+            # 名前
+            name_item = QTableWidgetItem(name)
+            self.table.setItem(row, 0, name_item)
+            
             # URL
             url_item = QTableWidgetItem(url)
-            self.table.setItem(row, 0, url_item)
+            self.table.setItem(row, 1, url_item)
             
             # APIキー
             key_item = QTableWidgetItem(key)
-            self.table.setItem(row, 1, key_item)
+            self.table.setItem(row, 2, key_item)
+            
+            # 無効チェックボックス
+            checkbox = QCheckBox()
+            checkbox.setChecked(disabled)
+            checkbox_widget = QWidget()
+            checkbox_layout = QHBoxLayout(checkbox_widget)
+            checkbox_layout.addWidget(checkbox)
+            checkbox_layout.setAlignment(Qt.AlignCenter)
+            checkbox_layout.setContentsMargins(0, 0, 0, 0)
+            self.table.setCellWidget(row, 3, checkbox_widget)
             
             # 削除ボタン
             delete_button = QPushButton('削除')
             delete_button.clicked.connect(lambda _, r=row: self.deleteRow(r))
             
-            self.table.setCellWidget(row, 2, delete_button)
+            self.table.setCellWidget(row, 4, delete_button)
     
     def addNewRow(self):
         """新しい設定行を追加"""
-        self.settings_pairs.append(("", ""))
+        self.settings_pairs.append(("", "", "", False))
         self.updateTable()
         
     def deleteRow(self, row):
@@ -115,14 +147,16 @@ class SettingsDialog(QDialog):
         # テーブルから現在の値を取得
         self.settings_pairs = []
         for row in range(self.table.rowCount()):
-            url = self.table.item(row, 0).text().strip()
-            key = self.table.item(row, 1).text().strip()
+            name = self.table.item(row, 0).text().strip()
+            url = self.table.item(row, 1).text().strip()
+            key = self.table.item(row, 2).text().strip()
+            disabled = self.table.cellWidget(row, 3).findChild(QCheckBox).isChecked()
             
-            if url and key:  # 空でない場合のみ追加
-                self.settings_pairs.append((url, key))
+            if name and url and key:  # すべてのフィールドが入力されている場合のみ追加
+                self.settings_pairs.append((name, url, key, disabled))
         
         if not self.settings_pairs:
-            QMessageBox.warning(self, '警告', '少なくとも1つの有効な設定ペアが必要です。')
+            QMessageBox.warning(self, '警告', '少なくとも1つの有効な設定が必要です。')
             return
         
         # settings.pyに書き込み
@@ -130,22 +164,29 @@ class SettingsDialog(QDialog):
         
         try:
             with open(settings_path, 'w', encoding='utf-8') as file:
-                # 最初のペアは有効な設定として
-                url, key = self.settings_pairs[0]
-                file.write(f'BACKLOG_BASE_URL = "{url}"  \n')
-                file.write(f'BACKLOG_API_KEY = "{key}"  \n\n')
+                file.write("# Multiple Backlog credentials\n")
+                file.write("BACKLOG_CREDENTIALS = [\n")
                 
-                # 残りのペアはコメントアウトして保存
-                for i in range(1, len(self.settings_pairs)):
-                    url, key = self.settings_pairs[i]
-                    file.write(f'BACKLOG_BASE_URL = "{url}" \n')
-                    file.write(f'BACKLOG_API_KEY = "{key}"\n')
+                for i, (name, url, key, disabled) in enumerate(self.settings_pairs):
+                    file.write("    {\n")
+                    file.write(f"        'name': \"{name}\",\n")
+                    file.write(f"        'base_url': \"{url}\",\n")
+                    file.write(f"        'api_key': \"{key}\",\n")
+                    file.write(f"        'disabled': {disabled}\n")
+                    
+                    # 最後のエントリ以外はカンマを追加
+                    if i < len(self.settings_pairs) - 1:
+                        file.write("    },\n")
+                    else:
+                        file.write("    }\n")
+                
+                file.write("    # Add more credential sets as needed\n")
+                file.write("]\n")
             
             QMessageBox.information(self, '成功', '設定が保存されました。')
             self.accept()
         except Exception as e:
             QMessageBox.critical(self, 'エラー', f'設定の保存に失敗しました: {str(e)}')
-
 class TaskItem(QWidget):
     """チェックボックスとタスク情報を持つカスタムウィジェット"""
     def __init__(self, task, parent=None):
