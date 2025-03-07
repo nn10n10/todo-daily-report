@@ -3,7 +3,8 @@ import datetime
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QPushButton, QListWidget, QListWidgetItem,
                             QCheckBox, QTextEdit, QLabel, QMessageBox, QSplitter,
-                            QFrame, QStatusBar, QProgressBar)
+                            QFrame, QStatusBar, QProgressBar, QComboBox, QLineEdit,
+                            QGridLayout, QDialog, QDialogButtonBox)
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QIcon, QFont
 
@@ -20,15 +21,88 @@ class TaskItem(QWidget):
         layout.setContentsMargins(5, 2, 5, 2)
         
         self.checkbox = QCheckBox()
-        self.checkbox.setFont(QFont('Arial', 11))  # チェックボックスのフォントサイズを設定
+        self.checkbox.setFont(QFont('Arial', 11))
         layout.addWidget(self.checkbox)
         
-        task_info = f"{task['summary']} ({task['issueKey']} - {task['status']})"
+        # 計画日付の表示処理
+        start_date = task.get('startDate', None)
+        due_date = task.get('dueDate', None)
+        date_info = ""
+        
+        if start_date and due_date:
+            date_info = f" ({start_date}〜{due_date})"
+        elif due_date:
+            date_info = f" (〜{due_date})"
+        elif start_date:
+            date_info = f" ({start_date}〜)"
+        
+        task_info = f"{task['summary']} ({task['issueKey']} - {task['status']}){date_info}"
         self.label = QLabel(task_info)
-        self.label.setFont(QFont('Arial', 11))  # タスク情報のフォントサイズを設定
+        self.label.setFont(QFont('Arial', 11))
         layout.addWidget(self.label)
         
         self.setLayout(layout)
+
+
+class TaskDetailsDialog(QDialog):
+    """タスクの詳細情報を入力するダイアログ"""
+    def __init__(self, task, parent=None):
+        super(TaskDetailsDialog, self).__init__(parent)
+        self.task = task
+        self.initUI()
+        
+    def initUI(self):
+        self.setWindowTitle('タスク詳細')
+        self.setMinimumWidth(400)
+        
+        layout = QGridLayout(self)
+        
+        # タスク名
+        layout.addWidget(QLabel('タスク名:'), 0, 0)
+        task_name = QLabel(self.task['summary'])
+        task_name.setWordWrap(True)
+        layout.addWidget(task_name, 0, 1)
+        
+        # 予定日程
+        layout.addWidget(QLabel('予定:'), 1, 0)
+        start_date = self.task.get('startDate', '')
+        due_date = self.task.get('dueDate', '')
+        planned_dates = f"{start_date}-{due_date}" if start_date or due_date else "未設定"
+        layout.addWidget(QLabel(planned_dates), 1, 1)
+        
+        # 実績
+        layout.addWidget(QLabel('実績:'), 2, 0)
+        self.actual_dates = QLineEdit()
+        today = datetime.datetime.now().strftime('%m/%d')
+        self.actual_dates.setText(f"{today}-")
+        layout.addWidget(self.actual_dates, 2, 1)
+        
+        # 進捗状況
+        layout.addWidget(QLabel('進捗状況:'), 3, 0)
+        self.progress_combo = QComboBox()
+        self.progress_combo.addItems(['順調', '遅延', '完了'])
+        layout.addWidget(self.progress_combo, 3, 1)
+        
+        # コメント
+        layout.addWidget(QLabel('コメント:'), 4, 0)
+        self.comment_text = QTextEdit()
+        self.comment_text.setMaximumHeight(100)
+        layout.addWidget(self.comment_text, 4, 1)
+        
+        # ボタン
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons, 5, 0, 1, 2)
+        
+        self.setLayout(layout)
+    
+    def get_details(self):
+        return {
+            'actual_dates': self.actual_dates.text(),
+            'progress': self.progress_combo.currentText(),
+            'comment': self.comment_text.toPlainText()
+        }
 
 
 class BacklogDailyReportApp(QMainWindow):
@@ -36,6 +110,7 @@ class BacklogDailyReportApp(QMainWindow):
         super().__init__()
         self.backlog_service = None
         self.tasks = []
+        self.task_details = {}  # タスク詳細情報を保存する辞書
         self.initUI()
         self.connect_to_backlog()
         
@@ -181,9 +256,29 @@ class BacklogDailyReportApp(QMainWindow):
             QMessageBox.information(self, '情報', 'タスクが選択されていません。日報に含めるタスクを選択してください。')
             return
         
-        report = self.create_report_text(selected_tasks)
-        self.report_text.setText(report)
-        self.statusBar.showMessage('日報が生成されました', 3000)
+        # 選択されたタスクごとに詳細情報を取得
+        success = self.collect_task_details(selected_tasks)
+        if success:
+            report = self.create_report_text(selected_tasks)
+            self.report_text.setText(report)
+            self.statusBar.showMessage('日報が生成されました', 3000)
+    
+    def collect_task_details(self, tasks):
+        """選択されたタスクの詳細情報を収集"""
+        for task in tasks:
+            # すでに詳細が入力されている場合はスキップ
+            if task['issueKey'] in self.task_details:
+                continue
+                
+            dialog = TaskDetailsDialog(task, self)
+            result = dialog.exec_()
+            
+            if result == QDialog.Accepted:
+                self.task_details[task['issueKey']] = dialog.get_details()
+            else:
+                return False  # キャンセルされた場合
+        
+        return True
     
     def create_report_text(self, tasks):
         """日報テキストの作成"""
@@ -193,11 +288,32 @@ class BacklogDailyReportApp(QMainWindow):
         report += "■ 本日の作業内容\n"
         
         for i, task in enumerate(tasks, 1):
-            report += f"{i}. {task['summary']} ({task['issueKey']})\n"
-
-            report += f"   - \n"
+            task_key = task['issueKey']
+            
+            # 予定日程の取得
+            start_date = task.get('startDate', '')
+            due_date = task.get('dueDate', '')
+            planned_dates = f"{start_date}-{due_date}" if (start_date or due_date) else "未設定"
+            
+            # タスク詳細の取得
+            details = self.task_details.get(task_key, {})
+            actual_dates = details.get('actual_dates', '')
+            progress = details.get('progress', '')
+            comment = details.get('comment', '')
+            
+            report += f"{i}．{task['summary']}\n"
+            report += f"　　　　予定　　：{planned_dates}\n"
+            report += f"　　　　実績　　：{actual_dates}\n"
+            report += f"　　　　進捗状況：{progress}\n"
+            
+            if comment:
+                report += f"　　　　コメント：{comment}\n"
+            else:
+                report += f"　　　　コメント：\n"
+            
+            report += "\n"
         
-        report += "\n■ 間接業務\n"
+        report += "■ 間接業務\n"
         report += "1. \n"
         
         report += "\n■ 課題・懸念事項\n"
