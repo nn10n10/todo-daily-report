@@ -1,15 +1,150 @@
 import sys
 import datetime
+import re
+import os
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QPushButton, QListWidget, QListWidgetItem,
                             QCheckBox, QTextEdit, QLabel, QMessageBox, QSplitter,
                             QFrame, QStatusBar, QProgressBar, QComboBox, QLineEdit,
-                            QGridLayout, QDialog, QDialogButtonBox)
+                            QGridLayout, QDialog, QDialogButtonBox, QTableWidget,
+                            QTableWidgetItem, QHeaderView, QAbstractItemView)
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QIcon, QFont
 
 from backlogServer import BacklogService
 # Backlog APIのインポート
+
+class SettingsDialog(QDialog):
+    """バックログの設定を管理するダイアログ"""
+    def __init__(self, parent=None):
+        super(SettingsDialog, self).__init__(parent)
+        self.settings_pairs = []
+        self.initUI()
+        self.loadSettings()
+        
+    def initUI(self):
+        self.setWindowTitle('バックログ設定')
+        self.setMinimumWidth(600)
+        self.setMinimumHeight(300)
+        
+        layout = QVBoxLayout(self)
+        
+        # 説明ラベル
+        label = QLabel('バックログのURLとAPIキーの設定（複数設定可能）:')
+        label.setFont(QFont('Arial', 11))
+        layout.addWidget(label)
+        
+        # 設定テーブル
+        self.table = QTableWidget(0, 3)  # 行数0, 列数3 (URL, APIキー, 削除ボタン用)
+        self.table.setHorizontalHeaderLabels(['Backlog URL', 'API Key', ''])
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Fixed)
+        self.table.setColumnWidth(2, 60)
+        layout.addWidget(self.table)
+        
+        # 追加ボタン
+        add_button = QPushButton('設定を追加')
+        add_button.clicked.connect(self.addNewRow)
+        layout.addWidget(add_button)
+        
+        # OKとキャンセルボタン
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.saveSettings)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        
+        self.setLayout(layout)
+        
+    def loadSettings(self):
+        """settings.pyから設定を読み込む"""
+        # settings.pyのパスを取得
+        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
+        
+        if not os.path.exists(settings_path):
+            return
+            
+        with open(settings_path, 'r', encoding='utf-8') as file:
+            content = file.read()
+        
+        # URLとAPIキーのペアを抽出
+        url_pattern = r'BACKLOG_BASE_URL\s*=\s*"([^"]*)"'
+        key_pattern = r'BACKLOG_API_KEY\s*=\s*"([^"]*)"'
+        
+        urls = re.findall(url_pattern, content)
+        keys = re.findall(key_pattern, content)    
+        
+        for i in range(min(len(urls), len(keys))):
+            self.settings_pairs.append((urls[i], keys[i]))
+        
+        # テーブルに表示
+        self.updateTable()
+        
+    def updateTable(self):
+        """テーブルを現在の設定で更新"""
+        self.table.setRowCount(len(self.settings_pairs))
+        
+        for row, (url, key) in enumerate(self.settings_pairs):
+            # URL
+            url_item = QTableWidgetItem(url)
+            self.table.setItem(row, 0, url_item)
+            
+            # APIキー
+            key_item = QTableWidgetItem(key)
+            self.table.setItem(row, 1, key_item)
+            
+            # 削除ボタン
+            delete_button = QPushButton('削除')
+            delete_button.clicked.connect(lambda _, r=row: self.deleteRow(r))
+            
+            self.table.setCellWidget(row, 2, delete_button)
+    
+    def addNewRow(self):
+        """新しい設定行を追加"""
+        self.settings_pairs.append(("", ""))
+        self.updateTable()
+        
+    def deleteRow(self, row):
+        """指定した行を削除"""
+        if 0 <= row < len(self.settings_pairs):
+            self.settings_pairs.pop(row)
+            self.updateTable()
+    
+    def saveSettings(self):
+        """設定を取得してsettings.pyに保存"""
+        # テーブルから現在の値を取得
+        self.settings_pairs = []
+        for row in range(self.table.rowCount()):
+            url = self.table.item(row, 0).text().strip()
+            key = self.table.item(row, 1).text().strip()
+            
+            if url and key:  # 空でない場合のみ追加
+                self.settings_pairs.append((url, key))
+        
+        if not self.settings_pairs:
+            QMessageBox.warning(self, '警告', '少なくとも1つの有効な設定ペアが必要です。')
+            return
+        
+        # settings.pyに書き込み
+        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
+        
+        try:
+            with open(settings_path, 'w', encoding='utf-8') as file:
+                # 最初のペアは有効な設定として
+                url, key = self.settings_pairs[0]
+                file.write(f'BACKLOG_BASE_URL = "{url}"  \n')
+                file.write(f'BACKLOG_API_KEY = "{key}"  \n\n')
+                
+                # 残りのペアはコメントアウトして保存
+                for i in range(1, len(self.settings_pairs)):
+                    url, key = self.settings_pairs[i]
+                    file.write(f'BACKLOG_BASE_URL = "{url}" \n')
+                    file.write(f'BACKLOG_API_KEY = "{key}"\n')
+            
+            QMessageBox.information(self, '成功', '設定が保存されました。')
+            self.accept()
+        except Exception as e:
+            QMessageBox.critical(self, 'エラー', f'設定の保存に失敗しました: {str(e)}')
 
 class TaskItem(QWidget):
     """チェックボックスとタスク情報を持つカスタムウィジェット"""
@@ -133,6 +268,15 @@ class BacklogDailyReportApp(QMainWindow):
         title_label.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(title_label)
         
+        # 設定ボタン
+        settings_layout = QHBoxLayout()
+        self.settings_button = QPushButton('設定')
+        self.settings_button.setFont(QFont('Arial', 11))
+        self.settings_button.clicked.connect(self.open_settings)
+        settings_layout.addStretch()
+        settings_layout.addWidget(self.settings_button)
+        main_layout.addLayout(settings_layout)
+        
         # タスクセクションのラベル
         tasks_label = QLabel('タスク一覧（チェックを入れて日報に含めるタスクを選択）:')
         tasks_label.setFont(QFont('Arial', 12))  # フォントサイズを12に拡大
@@ -196,14 +340,31 @@ class BacklogDailyReportApp(QMainWindow):
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
     
+    def open_settings(self):
+        """設定ダイアログを開く"""
+        dialog = SettingsDialog(self)
+        result = dialog.exec_()
+        
+        if result == QDialog.Accepted:
+            # 設定が更新されたら再接続
+            self.connect_to_backlog()
+    
     def connect_to_backlog(self):
         """Backlogサービスに接続"""
         try:
+            self.statusBar.showMessage('Backlogに接続中...')
             self.backlog_service = BacklogService()
             self.statusBar.showMessage('Backlogに接続しました', 3000)
             self.fetch_tasks()
+        except ValueError as e:
+            QMessageBox.critical(self, '設定エラー', str(e))
+            self.statusBar.showMessage('設定エラー: Backlogの設定を確認してください', 5000)
+        except ConnectionError as e:
+            QMessageBox.critical(self, '接続エラー', str(e))
+            self.statusBar.showMessage('接続エラー: Backlogに接続できません', 5000)
         except Exception as e:
-            QMessageBox.critical(self, 'エラー', f'Backlogへの接続に失敗しました: {str(e)}')
+            QMessageBox.critical(self, 'エラー', f'予期しないエラー: {str(e)}')
+            self.statusBar.showMessage('Backlogへの接続に失敗しました', 3000)
             
     def fetch_tasks(self):
         """タスクを取得してリストに表示"""
@@ -211,11 +372,23 @@ class BacklogDailyReportApp(QMainWindow):
             self.statusBar.showMessage('タスクを取得中...')
             self.tasks = self.backlog_service.get_my_tasks()
             
+            if not self.tasks:
+                self.statusBar.showMessage('タスクが見つかりませんでした', 5000)
+                return
+                
             self.update_task_list()
             self.statusBar.showMessage(f'{len(self.tasks)}件のタスクを取得しました', 3000)
         except Exception as e:
-            QMessageBox.warning(self, 'エラー', f'タスクの取得に失敗しました: {str(e)}')
-            self.statusBar.showMessage('タスクの取得に失敗しました', 3000)
+            detail_message = (
+                f"タスクの取得に失敗しました:\n\n{str(e)}\n\n"
+                "以下を確認してください:\n"
+                "1. インターネット接続\n"
+                "2. Backlog URLが正しいか\n"
+                "3. APIキーが正しいか\n"
+                "4. APIキーに必要な権限があるか"
+            )
+            QMessageBox.warning(self, 'タスク取得エラー', detail_message)
+            self.statusBar.showMessage('タスクの取得に失敗しました', 5000)
     
     def update_task_list(self):
         """タスクリストの更新"""
