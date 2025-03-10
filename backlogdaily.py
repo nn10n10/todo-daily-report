@@ -16,8 +16,6 @@ from backlogServer import BacklogService
 
 class SettingsDialog(QDialog):
     """バックログの設定を管理するダイアログ"""
-class SettingsDialog(QDialog):
-    """バックログの設定を管理するダイアログ"""
     def __init__(self, parent=None):
         super(SettingsDialog, self).__init__(parent)
         self.settings_pairs = []
@@ -528,7 +526,31 @@ class BacklogDailyReportApp(QMainWindow):
         return True
 
     def generate_report(self):
-        """選択されたタスクから日報を生成"""
+        """日報を生成"""
+        selected_tasks = self._get_selected_tasks()
+        
+        if not selected_tasks:
+            QMessageBox.information(self, '注意', 'タスクを選択してください')
+            return
+        
+        # タスクの詳細
+        if not self.collect_task_details(selected_tasks):
+            return
+        
+        current_text = self.report_text.toPlainText().strip()
+        
+        if current_text:
+            # あるなら追加
+            self._append_to_existing_report(selected_tasks, current_text)
+        else:
+            # 新しい日報を作成
+            report = self._create_new_report(selected_tasks)
+            self.report_text.setText(report)
+        
+        self.statusBar.showMessage('日報が生成されました', 3000)
+
+    def _get_selected_tasks(self):
+        """セレクトされたタスクを取得"""
         selected_tasks = []
         
         for i in range(self.task_list.count()):
@@ -537,111 +559,38 @@ class BacklogDailyReportApp(QMainWindow):
             if widget.checkbox.isChecked():
                 selected_tasks.append(widget.task)
         
-        if not selected_tasks:
-            QMessageBox.information(self, '情報', 'タスクが選択されていません。日報に含めるタスクを選択してください。')
-            return
+        return selected_tasks
+
+    def _append_to_existing_report(self, selected_tasks, current_text):
+        """既存の日報に新しいタスクを追加"""
+        import re
         
-        # 選択されたタスクごとに詳細情報を取得
-        success = self.collect_task_details(selected_tasks)
-        if success:
-            current_text = self.report_text.toPlainText()
+        # 現在の日報から最後のタスク番号を取得
+        task_numbers = re.findall(r'(\d+)．', current_text)
+        last_task_number = int(task_numbers[-1]) if task_numbers else 0
+        
+        # 新しいタスクのテキストを生成
+        tasks_report = self._format_tasks_text(selected_tasks, start_index=last_task_number + 1)
+        
+        # 本日の作業内容部分の後に追加
+        work_content_match = re.search(r'(■\s*本日の作業内容\n)([\s\S]*?)(■\s*間接業務|$)', current_text)
+        
+        if work_content_match:
+            before_work = current_text[:work_content_match.start(2)]
+            after_work = current_text[work_content_match.end(2):]
             
-            if current_text.strip():
-                # 既存のレポートがある場合、既存のレポートに追加
-                
-                # 1. 既存のレポートの最後のタスク番号を取得
-                import re
-                task_numbers = re.findall(r'(\d+)．', current_text)
-                last_task_number = 0
-                if task_numbers:
-                    last_task_number = int(task_numbers[-1])
-                
-                # 2. 既存のレポートのフォーマット
-                tasks_report = ""
-                for i, task in enumerate(selected_tasks, last_task_number + 1):
-                    task_key = task['issueKey']
-                    
-                    # 予定日程の取得
-                    start_date = task.get('startDate', '')
-                    if start_date:  
-                        start_date = datetime.datetime.strptime(start_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
-                    due_date = task.get('dueDate', '')
-                    if due_date:  
-                        due_date = datetime.datetime.strptime(due_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
-                    planned_dates = f"{start_date}-{due_date}" if (start_date or due_date) else "未設定"
-                    
-                    # タスク詳細の取得
-                    details = self.task_details.get(task_key, {})
-                    progress = details.get('progress', '')
-                    comment = details.get('comment', '')
-                    
-                    today = datetime.datetime.now().strftime('%Y/%m/%d')
-                    tasks_report += f"{i}．{task['summary']}\n"
-                    tasks_report += f"　　　　予定　　：{planned_dates}\n"
-                    tasks_report += f"　　　　実績　　：{start_date}-{today}\n"
-                    tasks_report += f"　　　　進捗状況：{progress}\n"
-                    
-                    if comment:
-                        tasks_report += f"　　　　コメント：{comment}\n"
-                    else:
-                        tasks_report += f"　　　　コメント：\n"
-                    
-                    tasks_report += "\n"
-                
-                # "■ 本日の作業内容" の後にタスクリストを挿入
-                work_content_match = re.search(r'(■\s*本日の作業内容\n)([\s\S]*?)(■\s*間接業務|$)', current_text)
-                
-                if work_content_match:
-                    before_work = current_text[:work_content_match.start(2)]
-                    after_work = current_text[work_content_match.end(2):]
-                    
-                    # 既存のタスクリストの後に新しいタスクを追加
-                    self.report_text.setText(before_work + work_content_match.group(2) + tasks_report + after_work)
-                else:
-                    # "■ 本日の作業内容" が見つからない場合、単純に追加
-                    self.report_text.append("\n" + tasks_report)
-            else:
-                # 新しいレポートを作成
-                report = self.create_report_text(selected_tasks)
-                self.report_text.setText(report)
-                
-            self.statusBar.showMessage('日報が生成されました', 3000)
-            
-    def create_report_text(self, tasks):
-        """日報テキストの作成"""
+            self.report_text.setText(before_work + work_content_match.group(2) + tasks_report + after_work)
+        else:
+            self.report_text.append("\n" + tasks_report)
+
+    def _create_new_report(self, selected_tasks):
+        """新しい日報を作成"""
         today = datetime.datetime.now().strftime('%Y/%m/%d')
         
         report = f"【作業日報】{today}\n\n"
         report += "■ 本日の作業内容\n"
         
-        for i, task in enumerate(tasks, 1):
-            task_key = task['issueKey']
-            
-            # 予定日程の取得
-            start_date = task.get('startDate', '')
-            if start_date:  
-                start_date = datetime.datetime.strptime(start_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
-            due_date = task.get('dueDate', '')
-            if due_date:  
-                due_date = datetime.datetime.strptime(due_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
-            planned_dates = f"{start_date}-{due_date}" if (start_date or due_date) else "未設定"
-            
-            # タスク詳細の取得
-            details = self.task_details.get(task_key, {})
-            progress = details.get('progress', '')
-            comment = details.get('comment', '')
-            
-            report += f"{i}．{task['summary']}\n"
-            report += f"　　　　予定　　：{planned_dates}\n"
-            report += f"　　　　実績　　：{start_date}-{today}\n"
-            report += f"　　　　進捗状況：{progress}\n"
-            
-            if comment:
-                report += f"　　　　コメント：{comment}\n"
-            else:
-                report += f"　　　　コメント：\n"
-            
-            report += "\n"
+        report += self._format_tasks_text(selected_tasks)
         
         report += "■ 間接業務\n"
         report += "1. \n"
@@ -650,7 +599,37 @@ class BacklogDailyReportApp(QMainWindow):
         report += "特になし\n"
         
         return report
-    
+
+    def _format_tasks_text(self, tasks, start_index=1):
+        """タスクリストをテキストにフォーマット"""
+        today = datetime.datetime.now().strftime('%Y/%m/%d')
+        tasks_text = ""
+        
+        for i, task in enumerate(tasks, start_index):
+            task_key = task['issueKey']
+            
+            start_date = self._format_date(task.get('startDate', ''))
+            due_date = self._format_date(task.get('dueDate', ''))
+            planned_dates = f"{start_date}-{due_date}" if (start_date or due_date) else "未設定"
+            
+            details = self.task_details.get(task_key, {})
+            progress = details.get('progress', '')
+            comment = details.get('comment', '')
+            
+            tasks_text += f"{i}．{task['summary']}\n"
+            tasks_text += f"　　　　予定　　：{planned_dates}\n"
+            tasks_text += f"　　　　実績　　：{start_date}-{today}\n"
+            tasks_text += f"　　　　進捗状況：{progress}\n"
+            tasks_text += f"　　　　コメント：{comment}\n" if comment else f"　　　　コメント：\n"
+            tasks_text += "\n"
+        
+        return tasks_text
+
+    def _format_date(self, date_str):
+        if not date_str:
+            return ''
+        
+        return datetime.datetime.strptime(date_str, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')    
     def copy_to_clipboard(self):
         """レポートをクリップボードにコピー"""
         clipboard = QApplication.clipboard()
