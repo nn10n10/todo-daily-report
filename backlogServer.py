@@ -8,7 +8,7 @@ class BacklogService:
     """Backlog APIを扱うサービスクラス"""
     
     @staticmethod
-    def get_account_list():
+    def get_project_list():
         """設定から有効なアカウントのリストを取得"""
         # settings.pyの読み込み
         settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
@@ -22,41 +22,41 @@ class BacklogService:
         spec.loader.exec_module(settings)
         
         # 有効なアカウントのみをフィルタリング
-        active_accounts = []
-        for account in settings.BACKLOG_CREDENTIALS:
-            if not account.get('disabled', False):
-                active_accounts.append(account)
+        active_projects = []
+        for project in settings.BACKLOG_CREDENTIALS:
+            if not project.get('disabled', False):
+                active_projects.append(project)
                 
-        return active_accounts
+        return active_projects
     
-    def __init__(self, account_name=None):
+    def __init__(self, project_name=None):
         """
         BacklogServiceの初期化
-        account_name: 使用するアカウント名（Noneの場合は最初の有効なアカウントを使用）
+        project_name: 使用するアカウント名（Noneの場合は最初の有効なアカウントを使用）
         """
-        active_accounts = self.get_account_list()
+        active_projects = self.get_project_list()
         
-        if not active_accounts:
+        if not active_projects:
             raise ValueError("有効なBacklogアカウントが設定されていません")
         
         # 指定されたアカウント名が存在する場合はそれを使用し、
         # 指定がなければ最初の有効なアカウントを使用
-        self.account = None
+        self.project = None
         
-        if account_name:
-            for acc in active_accounts:
-                if acc['name'] == account_name:
-                    self.account = acc
+        if project_name:
+            for acc in active_projects:
+                if acc['name'] == project_name:
+                    self.project = acc
                     break
             
-            if not self.account:
-                raise ValueError(f"アカウント '{account_name}' が見つかりませんでした")
+            if not self.project:
+                raise ValueError(f"アカウント '{project_name}' が見つかりませんでした")
         else:
             # 最初の有効なアカウントを使用
-            self.account = active_accounts[0]
+            self.project = active_projects[0]
         
-        self.base_url = self.account['base_url']
-        self.api_key = self.account['api_key']
+        self.base_url = self.project['base_url']
+        self.api_key = self.project['api_key']
         
         # 接続を検証
         self.validate_connection()

@@ -7,7 +7,7 @@ BACKLOG_CREDENTIALS = [
         'disabled': False
     },
     {
-        'name': "KKC",
+        'name': "PAREA",
         'base_url': "https://kkcdai6.backlog.jp",
         'api_key': "dLkhkxRtb9f06oaloL5BAoqck9tSuKU3orYy4jQ5JCSzjdb5wk2fJKc2i6GYCTOt",
         'disabled': False
