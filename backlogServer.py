@@ -5,17 +5,58 @@ import importlib
 from typing import List, Dict
 
 class BacklogService:
-    def __init__(self, base_url=None, api_key=None):
-        # 直接認証情報が渡された場合はそれを使用
-        self.base_url = base_url.rstrip('/') if base_url else None
-        self.api_key = api_key
+    """Backlog APIを扱うサービスクラス"""
+    
+    @staticmethod
+    def get_account_list():
+        """設定から有効なアカウントのリストを取得"""
+        # settings.pyの読み込み
+        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
         
-        # 認証情報が渡されなかった場合はsettings.pyから読み込み
-        if not self.base_url or not self.api_key:
-            self._load_settings()
+        if not os.path.exists(settings_path):
+            raise ValueError("設定ファイル settings.py が見つかりません")
             
-        if not self.base_url or not self.api_key:
-            raise ValueError("バックログのURL及びAPIキーを設定してください")
+        # settings.pyをモジュールとして動的に読み込む
+        spec = importlib.util.spec_from_file_location("settings", settings_path)
+        settings = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(settings)
+        
+        # 有効なアカウントのみをフィルタリング
+        active_accounts = []
+        for account in settings.BACKLOG_CREDENTIALS:
+            if not account.get('disabled', False):
+                active_accounts.append(account)
+                
+        return active_accounts
+    
+    def __init__(self, account_name=None):
+        """
+        BacklogServiceの初期化
+        account_name: 使用するアカウント名（Noneの場合は最初の有効なアカウントを使用）
+        """
+        active_accounts = self.get_account_list()
+        
+        if not active_accounts:
+            raise ValueError("有効なBacklogアカウントが設定されていません")
+        
+        # 指定されたアカウント名が存在する場合はそれを使用し、
+        # 指定がなければ最初の有効なアカウントを使用
+        self.account = None
+        
+        if account_name:
+            for acc in active_accounts:
+                if acc['name'] == account_name:
+                    self.account = acc
+                    break
+            
+            if not self.account:
+                raise ValueError(f"アカウント '{account_name}' が見つかりませんでした")
+        else:
+            # 最初の有効なアカウントを使用
+            self.account = active_accounts[0]
+        
+        self.base_url = self.account['base_url']
+        self.api_key = self.account['api_key']
         
         # 接続を検証
         self.validate_connection()

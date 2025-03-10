@@ -243,15 +243,12 @@ class TaskDetailsDialog(QDialog):
         layout.addWidget(QLabel('予定:'), 1, 0)
         start_date = self.task.get('startDate', '')
         due_date = self.task.get('dueDate', '')
+        if start_date:  
+            start_date = datetime.datetime.strptime(start_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
+        if due_date:  
+            due_date = datetime.datetime.strptime(due_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
         planned_dates = f"{start_date}-{due_date}" if start_date or due_date else "未設定"
         layout.addWidget(QLabel(planned_dates), 1, 1)
-        
-        # 実績
-        layout.addWidget(QLabel('実績:'), 2, 0)
-        self.actual_dates = QLineEdit()
-        today = datetime.datetime.now().strftime('%m/%d')
-        self.actual_dates.setText(f"{today}-")
-        layout.addWidget(self.actual_dates, 2, 1)
         
         # 進捗状況
         layout.addWidget(QLabel('進捗状況:'), 3, 0)
@@ -275,7 +272,6 @@ class TaskDetailsDialog(QDialog):
     
     def get_details(self):
         return {
-            'actual_dates': self.actual_dates.text(),
             'progress': self.progress_combo.currentText(),
             'comment': self.comment_text.toPlainText()
         }
@@ -288,7 +284,7 @@ class BacklogDailyReportApp(QMainWindow):
         self.tasks = []
         self.task_details = {}  # タスク詳細情報を保存する辞書
         self.initUI()
-        self.connect_to_backlog()
+        self.load_account_list()
         
     def initUI(self):
         """UIの初期化"""
@@ -309,14 +305,29 @@ class BacklogDailyReportApp(QMainWindow):
         title_label.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(title_label)
         
+        # アカウント選択と設定ボタンレイアウト
+        account_settings_layout = QHBoxLayout()
+        
+        # アカウント選択コンボボックス
+        account_label = QLabel('アカウント:')
+        account_label.setFont(QFont('Arial', 11))
+        account_settings_layout.addWidget(account_label)
+        
+        self.account_combo = QComboBox()
+        self.account_combo.setFont(QFont('Arial', 11))
+        self.account_combo.setMinimumWidth(200)
+        self.account_combo.currentIndexChanged.connect(self.on_account_changed)
+        account_settings_layout.addWidget(self.account_combo)
+        
+        account_settings_layout.addStretch()
+        
         # 設定ボタン
-        settings_layout = QHBoxLayout()
         self.settings_button = QPushButton('設定')
         self.settings_button.setFont(QFont('Arial', 11))
         self.settings_button.clicked.connect(self.open_settings)
-        settings_layout.addStretch()
-        settings_layout.addWidget(self.settings_button)
-        main_layout.addLayout(settings_layout)
+        account_settings_layout.addWidget(self.settings_button)
+        
+        main_layout.addLayout(account_settings_layout)
         
         # タスクセクションのラベル
         tasks_label = QLabel('タスク一覧（チェックを入れて日報に含めるタスクを選択）:')
@@ -381,21 +392,63 @@ class BacklogDailyReportApp(QMainWindow):
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
     
+    def load_account_list(self):
+        """settings.pyからアカウント情報を読み込む"""
+        try:
+            # BacklogServiceを通じて有効なアカウントのリストを取得
+            from backlogServer import BacklogService
+            accounts = BacklogService.get_account_list()
+            
+            if not accounts:
+                QMessageBox.warning(self, '警告', '利用可能なBacklogアカウントが見つかりません。\n設定から追加してください。')
+                return
+            
+            # コンボボックスをクリアして新しいアカウントを追加
+            self.account_combo.blockSignals(True)  # シグナル一時停止
+            self.account_combo.clear()
+            
+            for account in accounts:
+                self.account_combo.addItem(account['name'], account)
+            
+            self.account_combo.blockSignals(False)  # シグナル再開
+            
+            # デフォルトで最初のアカウントを選択
+            if self.account_combo.count() > 0:
+                self.connect_to_backlog()
+        
+        except Exception as e:
+            QMessageBox.critical(self, 'エラー', f'アカウントリストの読み込みに失敗しました: {str(e)}')
+    
+    def on_account_changed(self, index):
+        """アカウント選択が変更された時の処理"""
+        if index >= 0:  # 有効なインデックスの場合
+            self.connect_to_backlog()
+    
     def open_settings(self):
         """設定ダイアログを開く"""
         dialog = SettingsDialog(self)
         result = dialog.exec_()
         
         if result == QDialog.Accepted:
-            # 設定が更新されたら再接続
-            self.connect_to_backlog()
+            # 設定が更新されたらアカウントリストを更新
+            self.load_account_list()
     
     def connect_to_backlog(self):
         """Backlogサービスに接続"""
         try:
-            self.statusBar.showMessage('Backlogに接続中...')
-            self.backlog_service = BacklogService()
-            self.statusBar.showMessage('Backlogに接続しました', 3000)
+            if self.account_combo.count() == 0:
+                self.statusBar.showMessage('Backlog接続: アカウントが設定されていません', 5000)
+                return
+            
+            selected_index = self.account_combo.currentIndex()
+            if selected_index < 0:
+                return
+                
+            selected_account = self.account_combo.itemData(selected_index)
+            
+            self.statusBar.showMessage(f'Backlog「{selected_account["name"]}」に接続中...')
+            self.backlog_service = BacklogService(selected_account['name'])
+            self.statusBar.showMessage(f'Backlog「{selected_account["name"]}」に接続しました', 3000)
             self.fetch_tasks()
         except ValueError as e:
             QMessageBox.critical(self, '設定エラー', str(e))
@@ -496,7 +549,7 @@ class BacklogDailyReportApp(QMainWindow):
     
     def create_report_text(self, tasks):
         """日報テキストの作成"""
-        today = datetime.datetime.now().strftime('%Y年%m月%d日')
+        today = datetime.datetime.now().strftime('%Y/%m/%d')
         
         report = f"【作業日報】{today}\n\n"
         report += "■ 本日の作業内容\n"
@@ -506,18 +559,21 @@ class BacklogDailyReportApp(QMainWindow):
             
             # 予定日程の取得
             start_date = task.get('startDate', '')
+            if start_date:  
+                start_date = datetime.datetime.strptime(start_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
             due_date = task.get('dueDate', '')
+            if due_date:  
+                due_date = datetime.datetime.strptime(due_date, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
             planned_dates = f"{start_date}-{due_date}" if (start_date or due_date) else "未設定"
             
             # タスク詳細の取得
             details = self.task_details.get(task_key, {})
-            actual_dates = details.get('actual_dates', '')
             progress = details.get('progress', '')
             comment = details.get('comment', '')
             
             report += f"{i}．{task['summary']}\n"
             report += f"　　　　予定　　：{planned_dates}\n"
-            report += f"　　　　実績　　：{actual_dates}\n"
+            report += f"　　　　実績　　：{start_date}-{today}\n"
             report += f"　　　　進捗状況：{progress}\n"
             
             if comment:
