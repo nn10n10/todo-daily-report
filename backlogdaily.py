@@ -1,5 +1,7 @@
 import sys
 import datetime
+import subprocess  # 添加subprocess模块用于启动后台程序
+import os  # 添加os模块用于获取文件路径
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QPushButton, QListWidget, QListWidgetItem,
                             QTextEdit, QLabel, QMessageBox, QStatusBar, QComboBox, QDialog)
@@ -17,6 +19,7 @@ class BacklogDailyReportApp(QMainWindow):
         self.backlog_service = None
         self.tasks = []
         self.task_details = {}  # タスク詳細情報を保存する辞書
+        self.notifier_process = None  # 通知プロセスを保存する変数
         self.initUI()
         self.load_project_list()
         
@@ -55,11 +58,17 @@ class BacklogDailyReportApp(QMainWindow):
         
         project_settings_layout.addStretch()
         
-        # 設定ボタン
+        # 设置按钮
         self.settings_button = QPushButton('設定')
         self.settings_button.setFont(QFont('Arial', 11))
         self.settings_button.clicked.connect(self.open_settings)
         project_settings_layout.addWidget(self.settings_button)
+        
+        # 添加通知按钮
+        self.notifier_button = QPushButton('通知を開始')
+        self.notifier_button.setFont(QFont('Arial', 11))
+        self.notifier_button.clicked.connect(self.toggle_notifier)
+        project_settings_layout.addWidget(self.notifier_button)
         
         main_layout.addLayout(project_settings_layout)
         
@@ -125,6 +134,67 @@ class BacklogDailyReportApp(QMainWindow):
         
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
+    
+    def toggle_notifier(self):
+        """通知プログラムの開始/停止を切り替える"""
+        if self.notifier_process is None or self.notifier_process.poll() is not None:
+            # 通知プログラムが実行されていない場合、開始する
+            self.start_notifier()
+        else:
+            # 通知プログラムが実行中の場合、停止する
+            self.stop_notifier()
+    
+    def start_notifier(self):
+        """通知プログラムを開始する"""
+        try:
+            # 現在のスクリプトと同じディレクトリにあるbacklog_notifier.pyを実行
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            notifier_path = os.path.join(script_dir, 'backlog_notifier.py')
+            
+            # Windowsの場合
+            if sys.platform.startswith('win'):
+                # プロセスを非表示で実行
+                startup_info = subprocess.STARTUPINFO()
+                startup_info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startup_info.wShowWindow = 0  # SW_HIDE
+                
+                self.notifier_process = subprocess.Popen(
+                    [sys.executable, notifier_path],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    startupinfo=startup_info
+                )
+            else:
+                # Mac/Linuxの場合
+                self.notifier_process = subprocess.Popen(
+                    [sys.executable, notifier_path],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE
+                )
+            
+            # ボタンテキストを変更
+            self.notifier_button.setText('通知を停止')
+            self.statusBar.showMessage('通知プログラムを開始しました', 3000)
+        except Exception as e:
+            QMessageBox.critical(self, 'エラー', f'通知プログラムの開始に失敗しました: {str(e)}')
+    
+    def stop_notifier(self):
+        """通知プログラムを停止する"""
+        if self.notifier_process and self.notifier_process.poll() is None:
+            try:
+                # Windowsの場合
+                if sys.platform.startswith('win'):
+                    subprocess.call(['taskkill', '/F', '/T', '/PID', str(self.notifier_process.pid)])
+                else:
+                    # Mac/Linuxの場合
+                    self.notifier_process.terminate()
+                    self.notifier_process.wait(timeout=3)
+                
+                self.notifier_process = None
+                self.notifier_button.setText('通知を開始')
+                self.statusBar.showMessage('通知プログラムを停止しました', 3000)
+            except Exception as e:
+                QMessageBox.warning(self, '警告', f'通知プログラムの停止に失敗しました: {str(e)}')
     
     def load_project_list(self):
         """settings.pyからプロジェクト情報を読み込む"""
@@ -244,7 +314,7 @@ class BacklogDailyReportApp(QMainWindow):
             widget.checkbox.setChecked(False)
 
     def collect_task_details(self, tasks):
-        """选择されたタスクの詳細情報を収集"""
+        """选択されたタスクの詳細情報を収集"""
         for task in tasks:
             # すでに詳細が入力されている場合はスキップ
             if task['issueKey'] in self.task_details:
@@ -364,12 +434,20 @@ class BacklogDailyReportApp(QMainWindow):
         if not date_str:
             return ''
         
-        return datetime.datetime.strptime(date_str, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')    
+        return datetime.datetime.strptime(date_str, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
+        
     def copy_to_clipboard(self):
         """レポートをクリップボードにコピー"""
         clipboard = QApplication.clipboard()
         clipboard.setText(self.report_text.toPlainText())
         self.statusBar.showMessage('クリップボードにコピーしました', 3000)
+    
+    def closeEvent(self, event):
+        """アプリケーション終了時の処理"""
+        # 通知プログラムが実行中の場合、停止する
+        if self.notifier_process and self.notifier_process.poll() is None:
+            self.stop_notifier()
+        event.accept()
 
 
 def main():
