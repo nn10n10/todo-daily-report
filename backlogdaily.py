@@ -1,7 +1,7 @@
 import sys
 import datetime
-import subprocess  # 添加subprocess模块用于启动后台程序
-import os  # 添加os模块用于获取文件路径
+import subprocess  
+import os  
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                             QHBoxLayout, QPushButton, QListWidget, QListWidgetItem,
                             QTextEdit, QLabel, QMessageBox, QStatusBar, QComboBox, QDialog)
@@ -58,13 +58,13 @@ class BacklogDailyReportApp(QMainWindow):
         
         project_settings_layout.addStretch()
         
-        # 设置按钮
+        # 設定ボタン
         self.settings_button = QPushButton('設定')
         self.settings_button.setFont(QFont('Arial', 11))
         self.settings_button.clicked.connect(self.open_settings)
         project_settings_layout.addWidget(self.settings_button)
         
-        # 添加通知按钮
+        # 通知ボタン
         self.notifier_button = QPushButton('通知を開始')
         self.notifier_button.setFont(QFont('Arial', 11))
         self.notifier_button.clicked.connect(self.toggle_notifier)
