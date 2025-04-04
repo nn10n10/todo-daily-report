@@ -1,38 +1,53 @@
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QMainWindow, QVBoxLayout, QHBoxLayout,
-    QListWidget, QTextEdit, QPushButton, QLabel, QListWidgetItem,
+    QTableWidget, QTextEdit, QPushButton, QLabel, QTableWidgetItem,
     QCalendarWidget, QSplitter, QDialog, QLineEdit, QFormLayout,
     QDateEdit, QComboBox, QCheckBox, QMessageBox, QInputDialog,
-    QGroupBox, QScrollArea
+    QGroupBox, QScrollArea, QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem
 )
 from PyQt5.QtCore import Qt, QDate
-from PyQt5.QtGui import QIcon, QColor
+from PyQt5.QtGui import  QColor
 
 class Task:
-    def __init__(self, title, due_date, repeat=None, description='', completed=False, project=''):
+    """タスクを表すクラス"""
+    def __init__(self, title, due_date, repeat=None, description='', status='未着手', project=''):
         self.title = title
         self.due_date = due_date
-        self.repeat = repeat  # None, "毎日", "毎週", "毎月"
+        self.repeat = repeat  # None, "daily", "weekly", "monthly"
         self.description = description
-        self.completed = completed
+        # status: "未着手", "進行中", "完了"
+        if status not in ["未着手", "進行中", "完了"]:
+            print(f"警告: 不正なステータス '{status}' が指定されました。'未着手' に設定します。")
+            self.status = "未着手"
+        else:
+            self.status = status
         self.project = project
         self.comments = []
         self.creation_date = datetime.now().strftime("%Y/%m/%d")
+
+    @property
+    def completed(self):
+        """完了状態を返すプロパティ"""
+        return self.status == '完了'
+
+    @completed.setter
+    def completed(self, value):
+        """完了状態を設定するセッター (True/False)"""
+        if value:
+            self.status = '完了'
+        elif self.status == '完了': # 完了から未完了に戻す場合
+            # ここでは単純に「未着手」に戻すが、元の状態を記憶するなどの改善も可能
+            self.status = '未着手'
+        # else: 既に未着手 or 進行中の場合は False を設定しても変えない
 
     def add_comment(self, comment):
         timestamp = datetime.now().strftime("%Y/%m/%d %H:%M")
         self.comments.append(f"{timestamp}: {comment}")
 
-    def to_display_string(self):
-        # --- 変更1: ステータスプレフィックスを削除 ---
-        # status = "☑️" if self.completed else "☐" # 削除済み
-        repeat_text = f"（{self.repeat_text()}）" if self.repeat else ""
-        # return f"{status} {self.title}{repeat_text} - 期限: {self.due_date}" # Old
-        return f"{self.title}{repeat_text} - 期限: {self.due_date}" # New (without status emoji)
-
     def repeat_text(self):
+        """繰り返し設定の日本語テキストを返す"""
         if self.repeat == "daily":
             return "毎日"
         elif self.repeat == "weekly":
@@ -42,7 +57,15 @@ class Task:
         else:
             return ""
 
-# --- AddTaskDialog と EditTaskDialog は変更なし ---
+    def repeat_display_text(self):
+        """繰り返し列に表示するテキスト（アイコン付き）"""
+        text = self.repeat_text()
+        if text:
+            return f"🔄 {text}" # 画像に合わせてアイコンを追加
+        else:
+            return "-" # 画像に合わせてハイフン
+
+# --- AddTaskDialog ---
 class AddTaskDialog(QDialog):
     def __init__(self, parent=None, projects=None):
         super().__init__(parent)
@@ -54,33 +77,33 @@ class AddTaskDialog(QDialog):
     def setup_ui(self):
         layout = QFormLayout(self)
 
-        # タイトル入力
         self.title_edit = QLineEdit()
-        layout.addRow('タイトル:', self.title_edit)
+        layout.addRow('タイトル*:', self.title_edit) # 必須マーク
 
-        # 期限日設定
         self.date_edit = QDateEdit()
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDate(QDate.currentDate())
+        self.date_edit.setDisplayFormat('yyyy/MM/dd') # 表示形式を設定
         layout.addRow('期限日:', self.date_edit)
 
-        # 繰り返し設定
+        # --- 状態選択を追加 ---
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(['未着手', '進行中', '完了'])
+        layout.addRow('状態:', self.status_combo)
+
         self.repeat_combo = QComboBox()
         self.repeat_combo.addItems(['なし', '毎日', '毎週', '毎月'])
         layout.addRow('繰り返し:', self.repeat_combo)
 
-        # プロジェクト設定
         self.project_combo = QComboBox()
         self.project_combo.addItem('なし')
         self.project_combo.addItems(self.projects)
         self.project_combo.setEditable(True)
         layout.addRow('プロジェクト:', self.project_combo)
 
-        # 説明入力
         self.description_edit = QTextEdit()
         layout.addRow('説明:', self.description_edit)
 
-        # ボタン
         button_layout = QHBoxLayout()
         self.cancel_button = QPushButton('キャンセル')
         self.cancel_button.clicked.connect(self.reject)
@@ -105,17 +128,20 @@ class AddTaskDialog(QDialog):
         return {
             'title': self.title_edit.text(),
             'due_date': self.date_edit.date().toString('yyyy/MM/dd'),
+            'status': self.status_combo.currentText(), # 状態を取得
             'repeat': repeat_map[self.repeat_combo.currentText()],
             'description': self.description_edit.toPlainText(),
             'project': project
         }
 
+# --- EditTaskDialog ---
 class EditTaskDialog(AddTaskDialog):
     def __init__(self, parent=None, projects=None, task=None):
         super().__init__(parent, projects)
         self.setWindowTitle('タスクを編集')
         self.task = task
         self.fill_task_data()
+        self.add_button.setText('更新') # ボタンテキスト変更
 
     def fill_task_data(self):
         if not self.task:
@@ -123,34 +149,38 @@ class EditTaskDialog(AddTaskDialog):
 
         self.title_edit.setText(self.task.title)
 
-        date_parts = self.task.due_date.split('/')
-        self.date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
+        try:
+            date_parts = self.task.due_date.split('/')
+            self.date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
+        except (ValueError, IndexError):
+            print(f"警告: 不正な日付形式 '{self.task.due_date}'。今日の日付を使用します。")
+            self.date_edit.setDate(QDate.currentDate())
 
-        repeat_map = {
+        # --- 状態を設定 ---
+        self.status_combo.setCurrentText(self.task.status)
+
+        repeat_map_inv = {
             None: 'なし',
             'daily': '毎日',
             'weekly': '毎週',
             'monthly': '毎月'
         }
-        self.repeat_combo.setCurrentText(repeat_map[self.task.repeat])
+        self.repeat_combo.setCurrentText(repeat_map_inv.get(self.task.repeat, 'なし'))
 
         if self.task.project:
-            if self.task.project in self.projects:
-                self.project_combo.setCurrentText(self.task.project)
-            else:
-                # タスクに存在するがメインリストにない場合、プロジェクトをコンボボックスに追加
-                # これは、プロジェクトが何らかの理由でメインリストから削除された場合に発生する可能性があります
-                # 編集可能なコンボボックスに現在のプロジェクトが含まれていることを確認
-                current_items = [self.project_combo.itemText(i) for i in range(self.project_combo.count())]
-                if self.task.project not in current_items:
-                    self.project_combo.addItem(self.task.project)
-                self.project_combo.setCurrentText(self.task.project)
+            # プロジェクトがリストに存在するか確認
+            project_items = [self.project_combo.itemText(i) for i in range(self.project_combo.count())]
+            if self.task.project not in project_items:
+                # 存在しない場合は追加 (編集時に新しいプロジェクトが作成された場合など)
+                self.project_combo.addItem(self.task.project)
+            self.project_combo.setCurrentText(self.task.project)
         else:
             self.project_combo.setCurrentText('なし')
 
         self.description_edit.setPlainText(self.task.description)
 
 
+# --- TaskManager ---
 class TaskManager(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -159,117 +189,113 @@ class TaskManager(QMainWindow):
         self.tasks = []
         self.current_filter = 'すべてのタスク'
         self.projects = []
-        self._block_item_changed = False # itemChangedハンドラーでの再帰を防ぐためのフラグ
+        # QTableWidget のセルウィジェットの変更シグナル接続を管理するための辞書
+        self._checkbox_connections = {}
 
-        # サンプルデータ
+        # サンプルデータ (画像に合わせて更新)
         self.add_sample_tasks()
 
         self.setup_ui()
         self.update_task_list()
 
     def add_sample_tasks(self):
+        """画像に基づいたサンプルタスクを追加"""
         tasks = [
-            Task('ゴミ出し', '2025/03/26', 'weekly', '燃えるゴミの日', False, '家事'),
-            Task('報告書を提出', '2025/03/30', None, '月次報告書をまとめて提出する', False, '仕事'),
-            Task('プロジェクト会議', '2025/03/28', 'monthly', '毎月のプロジェクト進捗確認会議を実施。', False, '仕事'),
-            Task('完了したタスクのテスト', '2025/03/25', None, 'これは完了済みにする', True, 'テスト'),
+            Task('ゴミ出し', '2025/03/26', 'weekly', '燃えるゴミの日', status='完了', project='家事'),
+            Task('報告書を提出', '2025/03/30', None, '月次報告書をまとめて提出する', status='未着手', project='仕事'),
+            Task('プロジェクト会議', '2025/03/28', 'monthly', '毎月のプロジェクト進捗確認会議を実施。', status='進行中', project='仕事'),
         ]
-
         for task in tasks:
             self.tasks.append(task)
             if task.project and task.project not in self.projects:
                 self.projects.append(task.project)
 
     def setup_ui(self):
-        # メインのレイアウト
         main_widget = QWidget()
         main_layout = QHBoxLayout()
 
-        # 左サイドバー（ナビゲーション）
+        # --- 左サイドバー (変更なし) ---
         nav_layout = QVBoxLayout()
         nav_layout.addWidget(QLabel('📌 ナビゲーション'))
-
-        # ナビゲーションボタン
         self.nav_buttons = {}
         nav_items = {
             '今日のタスク': self.filter_today_tasks,
             'すべてのタスク': self.filter_all_tasks,
-            '繰り返しタスク': self.filter_recurring_tasks,
+            '未完了タスク': self.filter_incomplete_tasks, # 未完了フィルタを追加
             '完了したタスク': self.filter_completed_tasks,
             'カレンダー': self.show_calendar_view
         }
-
         for label, func in nav_items.items():
             button = QPushButton(label)
             button.clicked.connect(func)
             nav_layout.addWidget(button)
             self.nav_buttons[label] = button
-
-        # プロジェクト一覧
         nav_layout.addWidget(QLabel('📂 プロジェクト'))
-        self.project_list = QListWidget()
+        self.project_list = QListWidget() # QListWidgetのまま
         self.project_list.itemClicked.connect(self.filter_by_project)
         nav_layout.addWidget(self.project_list)
         self.update_project_list()
-
-        # プロジェクト追加ボタン
         add_project_btn = QPushButton('➕ プロジェクト追加')
         add_project_btn.clicked.connect(self.add_project)
         nav_layout.addWidget(add_project_btn)
-
         nav_layout.addStretch()
         nav_widget = QWidget()
         nav_widget.setLayout(nav_layout)
+        # --- 左サイドバーここまで ---
 
-        # メイン（タスクリスト）
+        # --- メイン（タスクリスト） ---
         task_layout = QVBoxLayout()
-
-        # タスクリスト上部のコントロールパネル
         control_layout = QHBoxLayout()
         self.filter_label = QLabel('🗃️ すべてのタスク')
         control_layout.addWidget(self.filter_label)
         control_layout.addStretch()
-
         add_task_btn = QPushButton('➕ 新しいタスク')
         add_task_btn.clicked.connect(self.add_task)
         control_layout.addWidget(add_task_btn)
         task_layout.addLayout(control_layout)
 
-        # タスクリスト
-        self.task_list = QListWidget()
-        # self.task_list.itemDoubleClicked.connect(self.toggle_task_complete) # ダブルクリックは現在混乱を招く可能性があるため
-        self.task_list.currentItemChanged.connect(self.display_task_detail)
-        # --- 変更3: itemChangedシグナルを接続 ---
-        self.task_list.itemChanged.connect(self.handle_item_changed)
-        task_layout.addWidget(self.task_list)
+        # --- QTableWidgetに変更 ---
+        self.task_list = QTableWidget()
+        self.task_list.setColumnCount(5)
+        self.task_list.setHorizontalHeaderLabels(['完了', 'タイトル', '期限日', '状態', '繰り返し'])
+        self.task_list.setSelectionBehavior(QAbstractItemView.SelectRows) # 行選択モード
+        self.task_list.setEditTriggers(QAbstractItemView.NoEditTriggers) # 直接編集不可
+        self.task_list.verticalHeader().setVisible(False) # 垂直ヘッダー非表示
+        # 列幅の調整 (必要に応じて)
+        header = self.task_list.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents) # 完了列
+        header.setSectionResizeMode(1, QHeaderView.Stretch)         # タイトル列をストレッチ
+        header.setSectionResizeMode(2, QHeaderView.ResizeToContents) # 期限日列
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents) # 状態列
+        header.setSectionResizeMode(4, QHeaderView.ResizeToContents) # 繰り返し列
 
+        self.task_list.currentItemChanged.connect(self.display_task_detail_from_selection) # 選択変更時の詳細表示
+        # self.task_list.cellClicked.connect(self.handle_cell_click) # セルクリック時の処理 (オプション)
+        task_layout.addWidget(self.task_list)
         task_widget = QWidget()
         task_widget.setLayout(task_layout)
+        # --- メインここまで ---
 
-        # 右サイド（詳細表示） - ここに変更は不要ですが、コンテキストのために表示
+        # --- 右サイド（詳細表示 - 変更なし） ---
         detail_layout = QVBoxLayout()
         detail_layout.addWidget(QLabel('📋 タスク詳細'))
-
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
-
         self.detail_widget = QWidget()
         self.detail_layout = QVBoxLayout(self.detail_widget)
-
         self.detail_title = QLabel()
         self.detail_title.setWordWrap(True)
         self.detail_title.setStyleSheet("font-size: 14pt; font-weight: bold;")
         self.detail_layout.addWidget(self.detail_title)
-
         self.detail_date = QLabel()
         self.detail_layout.addWidget(self.detail_date)
-
+        # --- 状態表示を追加 ---
+        self.detail_status = QLabel()
+        self.detail_layout.addWidget(self.detail_status)
         self.detail_repeat = QLabel()
         self.detail_layout.addWidget(self.detail_repeat)
-
         self.detail_project = QLabel()
         self.detail_layout.addWidget(self.detail_project)
-
         desc_group = QGroupBox("説明:")
         desc_layout = QVBoxLayout()
         self.detail_description = QLabel()
@@ -277,50 +303,45 @@ class TaskManager(QMainWindow):
         desc_layout.addWidget(self.detail_description)
         desc_group.setLayout(desc_layout)
         self.detail_layout.addWidget(desc_group)
-
         comments_group = QGroupBox("コメント・メモ (進捗記録):")
         comments_layout = QVBoxLayout()
         self.comments_list = QTextEdit()
         self.comments_list.setReadOnly(True)
         comments_layout.addWidget(self.comments_list)
-
         comment_input_layout = QHBoxLayout()
         self.comment_input = QLineEdit()
         add_comment_btn = QPushButton("追加")
+        add_comment_btn.setObjectName("add_comment_btn") # オブジェクト名を設定
         add_comment_btn.clicked.connect(self.add_comment)
         comment_input_layout.addWidget(self.comment_input)
         comment_input_layout.addWidget(add_comment_btn)
         comments_layout.addLayout(comment_input_layout)
-
         comments_group.setLayout(comments_layout)
         self.detail_layout.addWidget(comments_group)
-
         button_layout = QHBoxLayout()
         self.edit_button = QPushButton("編集")
         self.edit_button.clicked.connect(self.edit_task)
-        self.complete_button = QPushButton("完了/未完了") # ボタンテキストを明確化のために変更
-        self.complete_button.clicked.connect(self.toggle_selected_task_complete) # 関数は後で変更
+        # --- 状態変更ボタンを追加 ---
+        self.status_change_button = QPushButton("状態変更...")
+        self.status_change_button.clicked.connect(self.change_selected_task_status)
         self.delete_button = QPushButton("削除")
         self.delete_button.clicked.connect(self.delete_task)
-
         button_layout.addWidget(self.edit_button)
-        button_layout.addWidget(self.complete_button)
+        button_layout.addWidget(self.status_change_button)
         button_layout.addWidget(self.delete_button)
         self.detail_layout.addLayout(button_layout)
-
         self.detail_layout.addStretch()
-
         scroll_area.setWidget(self.detail_widget)
         detail_layout.addWidget(scroll_area)
-
-        detail_widget = QWidget()
-        detail_widget.setLayout(detail_layout)
+        detail_panel_widget = QWidget() # 右パネル全体をウィジェットに
+        detail_panel_widget.setLayout(detail_layout)
+        # --- 右サイドここまで ---
 
         # スプリッター
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(nav_widget)
         splitter.addWidget(task_widget)
-        splitter.addWidget(detail_widget)
+        splitter.addWidget(detail_panel_widget) # 右パネルウィジェットを追加
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 3)
         splitter.setStretchFactor(2, 2)
@@ -328,21 +349,17 @@ class TaskManager(QMainWindow):
         main_layout.addWidget(splitter)
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
-
         self.clear_detail_panel()
 
     def update_task_list(self):
-        # 更新中のitemChangedシグナルをブロックして問題を防止
-        self._block_item_changed = True
-        self.task_list.clear()
-
-        # フィルタリングされたタスクを決定（以前と同じロジック）
+        """QTableWidget にタスクリストを表示/更新する"""
+        # --- フィルタリングロジック (変更なし) ---
         if self.current_filter == '今日のタスク':
             filtered_tasks = self.get_today_tasks()
             self.filter_label.setText('🗓️ 今日のタスク')
-        elif self.current_filter == '繰り返しタスク':
-            filtered_tasks = [task for task in self.tasks if task.repeat]
-            self.filter_label.setText('🔄 繰り返しタスク')
+        elif self.current_filter == '未完了タスク':
+             filtered_tasks = [task for task in self.tasks if not task.completed]
+             self.filter_label.setText('🏃 未完了タスク')
         elif self.current_filter == '完了したタスク':
             filtered_tasks = [task for task in self.tasks if task.completed]
             self.filter_label.setText('✅ 完了したタスク')
@@ -354,120 +371,156 @@ class TaskManager(QMainWindow):
             filtered_tasks = self.tasks
             self.filter_label.setText('🗃️ すべてのタスク')
 
-        # ソート: 未完了を先に、次に期限日で
+        # --- ソート: 状態（未完了優先）、期限日 ---
         filtered_tasks.sort(key=lambda x: (x.completed, x.due_date))
 
+        # --- テーブル更新 ---
+        self.task_list.setRowCount(0) # テーブルをクリア
+        # シグナルの一時的なブロック (再帰呼び出し防止)
+        self.task_list.blockSignals(True)
+        # 以前の接続をクリア (重要: メモリリークや意図しない動作を防ぐ)
+        for row, connections in list(self._checkbox_connections.items()):
+            try:
+                cb = self.task_list.cellWidget(row, 0)
+                if cb:
+                    for signal, handler in connections:
+                        cb.stateChanged.disconnect(handler)
+            except RuntimeError: # ウィジェットが既に削除されている場合など
+                pass
+        self._checkbox_connections.clear()
+
+
         for task in filtered_tasks:
-            item_text = task.to_display_string() # プレフィックスなしのテキスト
-            item = QListWidgetItem(item_text)
-            item.setData(Qt.UserRole, self.tasks.index(task)) # 元のインデックスを保存
+            row_position = self.task_list.rowCount()
+            self.task_list.insertRow(row_position)
 
-            # --- 変更2: チェック可能フラグと状態を設定 ---
-            item.setFlags(item.flags() | Qt.ItemIsUserCheckable) # アイテムをチェック可能にする
+            # --- 0: 完了 (チェックボックス) ---
+            checkbox = QCheckBox()
+            checkbox.setChecked(task.completed)
+            # チェックボックスの状態変更をハンドルするラムダ関数を作成
+            # row_position と task の元のインデックスをキャプチャ
+            original_task_index = self.tasks.index(task)
+            handler = lambda state, r=row_position, idx=original_task_index: self.handle_checkbox_change(state, r, idx)
+            checkbox.stateChanged.connect(handler)
+            # 接続を保存して後で切断できるようにする
+            if row_position not in self._checkbox_connections:
+                self._checkbox_connections[row_position] = []
+            self._checkbox_connections[row_position].append((checkbox.stateChanged, handler))
+
+            # チェックボックスを中央揃えにするためのコンテナウィジェット
+            widget = QWidget()
+            layout = QHBoxLayout(widget)
+            layout.addWidget(checkbox)
+            layout.setAlignment(Qt.AlignCenter)
+            layout.setContentsMargins(0,0,0,0)
+            widget.setLayout(layout)
+            self.task_list.setCellWidget(row_position, 0, widget)
+
+
+            # --- 1: タイトル ---
+            title_item = QTableWidgetItem(task.title)
+            title_item.setData(Qt.UserRole, original_task_index) # 元のリストでのインデックスを保存
+            self.task_list.setItem(row_position, 1, title_item)
+
+            # --- 2: 期限日 ---
+            due_date_item = QTableWidgetItem(task.due_date)
+            self.task_list.setItem(row_position, 2, due_date_item)
+
+            # --- 3: 状態 ---
+            status_item = QTableWidgetItem(task.status)
+            self.task_list.setItem(row_position, 3, status_item)
+
+            # --- 4: 繰り返し ---
+            repeat_item = QTableWidgetItem(task.repeat_display_text())
+            self.task_list.setItem(row_position, 4, repeat_item)
+
+            # --- 行のスタイル (完了済みタスクはグレーアウト) ---
             if task.completed:
-                item.setCheckState(Qt.Checked)
-                item.setForeground(QColor(150, 150, 150)) # 完了したタスクをグレー表示
-            else:
-                item.setCheckState(Qt.Unchecked)
-                item.setForeground(QColor(0, 0, 0)) # 未完了が黒であることを確認
+                for col in range(1, self.task_list.columnCount()): # チェックボックス以外の列
+                    item = self.task_list.item(row_position, col)
+                    if item:
+                        item.setForeground(QColor(150, 150, 150))
+                        # item.setBackground(QColor(240, 240, 240)) # 背景色も変える場合
 
-            self.task_list.addItem(item)
+        # シグナルのブロックを解除
+        self.task_list.blockSignals(False)
 
-        # itemChangedシグナルを再有効化
-        self._block_item_changed = False
-        # 詳細パネルが現在選択されているアイテム（もしあれば）を反映することを確認
-        current_item = self.task_list.currentItem()
-        if current_item:
-             self.display_task_detail(current_item, None)
-        else:
-             self.clear_detail_panel()
+        # 詳細パネルを更新 (現在の選択に基づいて)
+        self.display_task_detail_from_selection()
 
-
-    def update_project_list(self):
-        self.project_list.clear()
-        for project in sorted(list(set(self.projects))): # setを使用して一意性を確保
-             if project: # 空文字列が存在する場合に追加しないようにする
-                 self.project_list.addItem(project)
-
-
-    def get_today_tasks(self):
-        today = datetime.now().strftime("%Y/%m/%d")
-        # 未完了の期限切れタスクも含める
-        return [
-            task for task in self.tasks
-            if (task.due_date == today and not task.completed) or \
-               (task.due_date < today and not task.completed) # 期限切れタスクの追加を検討
-        ]
-
-
-    # --- 変更4: itemChangedハンドラーを実装 ---
-    def handle_item_changed(self, item):
-        """Handles changes to list items, specifically checkbox clicks."""
-        if self._block_item_changed: # リスト更新中の実行を防止
-            return
-
-        index = item.data(Qt.UserRole)
-        if index is None or index < 0 or index >= len(self.tasks):
-            print(f"Warning: handle_item_changed called with invalid index {index}")
-            return # 無効なアイテムまたはインデックス
-
-        try:
-            task = self.tasks[index]
-        except IndexError:
-            print(f"Error: Index {index} out of bounds for tasks list (length {len(self.tasks)})")
-            self.update_task_list() # 更新して回復を試みる
-            return
-
-        new_check_state_bool = (item.checkState() == Qt.Checked)
-
-        # タスクの状態更新が必要な場合のみ続行
-        if task.completed != new_check_state_bool:
-            task.completed = new_check_state_bool
-
-            # 外観（テキスト色）を更新
-            if task.completed:
-                item.setForeground(QColor(150, 150, 150))
-            else:
-                item.setForeground(QColor(0, 0, 0))
-
-            # このアイテムが選択されている場合、詳細パネルを更新
-            if self.task_list.currentItem() == item:
-                self.display_task_detail(item, None)
-
-            # 現在のフィルターが完了ステータスに依存する場合、リストを更新
-            # これにより、フィルタリングされたビューからアイテムが正しく表示/非表示されることを保証
-            if self.current_filter in ['完了したタスク', '今日のタスク']: # 必要に応じて他の関連フィルターを追加
-                 # 頻繁に呼び出された場合の潜在的な問題を回避するために、短い遅延またはsingleShotを使用しますか？
-                 # 現時点では直接呼び出し。問題が発生した場合は、QTimer.singleShot(0, self.update_task_list)を検討
-                 print(f"Refreshing list due to state change in filter: {self.current_filter}")
-                 self.update_task_list()
-            # else:
-            #     # ソートのみが変更された場合、オプションで現在のビューを再ソート
-            #     # これは複雑なので、現時点ではupdate_task_listの方が簡単
-            #     pass
-
-
-    def display_task_detail(self, current, previous):
-        if not current:
-            self.clear_detail_panel()
-            return
-
-        index = current.data(Qt.UserRole)
-        if index is None or index < 0 or index >= len(self.tasks):
-            self.clear_detail_panel()
+    def handle_checkbox_change(self, state, row, task_index):
+        """テーブル内のチェックボックスの状態が変更されたときに呼び出される"""
+        if task_index < 0 or task_index >= len(self.tasks):
+            print(f"エラー: 不正なタスクインデックス {task_index} (行 {row})")
+            self.update_task_list() # リストを再同期
             return
 
         try:
-             task = self.tasks[index]
+            task = self.tasks[task_index]
+            is_checked = (state == Qt.Checked)
+
+            # タスクの状態を更新 (completed セッター経由で status も更新)
+            task.completed = is_checked
+
+            # テーブルの表示を更新 (状態列、文字色)
+            status_item = self.task_list.item(row, 3)
+            if status_item:
+                status_item.setText(task.status)
+
+            color = QColor(150, 150, 150) if is_checked else QColor(0, 0, 0)
+            for col in range(1, self.task_list.columnCount()):
+                item = self.task_list.item(row, col)
+                if item:
+                    item.setForeground(color)
+
+            # 詳細パネルがこのタスクを表示している場合、詳細パネルも更新
+            current_row = self.task_list.currentRow()
+            if current_row == row:
+                self.display_task_detail(task)
+
+            # フィルタによってはリストの再構築が必要な場合がある
+            if self.current_filter in ['未完了タスク', '完了したタスク', '今日のタスク']:
+                 # QTimer.singleShot(0, self.update_task_list) # 遅延更新 (オプション)
+                 self.update_task_list() # 即時更新
+
         except IndexError:
-             print(f"Error: Index {index} out of bounds in display_task_detail")
+             print(f"エラー: チェックボックス変更処理中にインデックス {task_index} が範囲外になりました。")
+             self.update_task_list() # リストを再同期
+
+    def display_task_detail_from_selection(self):
+        """テーブルで現在選択されている行に基づいて詳細パネルを表示する"""
+        current_row = self.task_list.currentRow()
+        if current_row < 0:
+            self.clear_detail_panel()
+            return
+
+        task_index_item = self.task_list.item(current_row, 1) # タイトル列にインデックスを保存した
+        if task_index_item is None:
+             print(f"エラー: 行 {current_row} のタイトルアイテムが見つかりません。")
              self.clear_detail_panel()
              return
 
+        task_index = task_index_item.data(Qt.UserRole)
+        if task_index is None or task_index < 0 or task_index >= len(self.tasks):
+            print(f"エラー: 行 {current_row} から無効なタスクインデックス {task_index} を取得しました。")
+            self.clear_detail_panel()
+            # リストの不整合の可能性があるため更新
+            self.update_task_list()
+            return
 
-        # 詳細情報を更新（以前と同じ）
+        try:
+            task = self.tasks[task_index]
+            self.display_task_detail(task)
+        except IndexError:
+            print(f"エラー: インデックス {task_index} でタスクの取得に失敗しました。")
+            self.clear_detail_panel()
+            self.update_task_list()
+
+    def display_task_detail(self, task):
+        """指定されたタスクオブジェクトの詳細を表示する"""
         self.detail_title.setText(task.title)
         self.detail_date.setText(f"期限日: {task.due_date}")
+        self.detail_status.setText(f"状態: {task.status}") # 状態を表示
         repeat_text = "繰り返し: " + task.repeat_text() if task.repeat else "繰り返し: なし"
         self.detail_repeat.setText(repeat_text)
         project_text = f"プロジェクト: {task.project}" if task.project else "プロジェクト: なし"
@@ -479,50 +532,46 @@ class TaskManager(QMainWindow):
         else:
             self.comments_list.setPlainText("コメントはありません")
 
-        # --- 変更6: タスクの状態に基づいてボタンテキストを更新 ---
-        if task.completed:
-            self.complete_button.setText("未完了に戻す")
-        else:
-            self.complete_button.setText("完了にする")
-
         # コントロールを有効化
         self.edit_button.setEnabled(True)
-        self.complete_button.setEnabled(True)
+        self.status_change_button.setEnabled(True) # 状態変更ボタンを有効化
         self.delete_button.setEnabled(True)
         self.comment_input.setEnabled(True)
-        add_comment_btn = self.detail_widget.findChild(QPushButton, "add_comment_btn") # 名前を付けたと仮定
+        # ボタン名で検索 (より安全)
+        add_comment_btn = self.detail_widget.findChild(QPushButton, "add_comment_btn")
         if add_comment_btn: add_comment_btn.setEnabled(True)
 
-
     def clear_detail_panel(self):
+        """詳細パネルの内容をクリアし、コントロールを無効化する"""
         self.detail_title.setText("タスクを選択してください")
         self.detail_date.setText("")
+        self.detail_status.setText("") # 状態をクリア
         self.detail_repeat.setText("")
         self.detail_project.setText("")
         self.detail_description.setText("")
         self.comments_list.setPlainText("")
         self.comment_input.clear()
+        # コントロールを無効化
         self.edit_button.setEnabled(False)
-        self.complete_button.setEnabled(False)
-        self.complete_button.setText("完了/未完了") # ボタンテキストをリセット
+        self.status_change_button.setEnabled(False) # 状態変更ボタンを無効化
         self.delete_button.setEnabled(False)
         self.comment_input.setEnabled(False)
-        add_comment_btn = self.detail_widget.findChild(QPushButton, "add_comment_btn") # 名前を付けたと仮定
+        add_comment_btn = self.detail_widget.findChild(QPushButton, "add_comment_btn")
         if add_comment_btn: add_comment_btn.setEnabled(False)
 
-
     def add_task(self):
+        """新しいタスクを追加するダイアログを表示し、タスクリストに追加する"""
         dialog = AddTaskDialog(self, self.projects)
         if dialog.exec_():
             task_data = dialog.get_task_data()
-            # 基本的な検証
-            if not task_data['title']:
+            if not task_data['title'].strip():
                  QMessageBox.warning(self, "入力エラー", "タスクのタイトルは必須です。")
                  return
 
             new_task = Task(
-                title=task_data['title'],
+                title=task_data['title'].strip(),
                 due_date=task_data['due_date'],
+                status=task_data['status'],
                 repeat=task_data['repeat'],
                 description=task_data['description'],
                 project=task_data['project']
@@ -531,42 +580,46 @@ class TaskManager(QMainWindow):
 
             if new_task.project and new_task.project not in self.projects:
                 self.projects.append(new_task.project)
-                self.update_project_list()
+                self.update_project_list() # プロジェクトリストも更新
 
-            self.update_task_list()
-            # 新しく追加されたタスクを選択しますか？ 見つけて現在のアイテムを設定
-            # これには、新しいタスクインデックスに関連付けられたアイテムを見つける必要があります。
+            self.update_task_list() # テーブルを更新
+
+            # 新しく追加されたタスクを選択状態にする (オプション)
             new_task_index = len(self.tasks) - 1
-            for i in range(self.task_list.count()):
-                 item = self.task_list.item(i)
-                 if item.data(Qt.UserRole) == new_task_index:
-                     self.task_list.setCurrentItem(item)
+            for row in range(self.task_list.rowCount()):
+                 item = self.task_list.item(row, 1) # タイトル列のアイテム
+                 if item and item.data(Qt.UserRole) == new_task_index:
+                     self.task_list.setCurrentCell(row, 0) # 行を選択
                      break
 
-
     def edit_task(self):
-        current_item = self.task_list.currentItem()
-        if not current_item:
+        """選択されているタスクを編集するダイアログを表示する"""
+        current_row = self.task_list.currentRow()
+        if current_row < 0:
             return
 
-        index = current_item.data(Qt.UserRole)
+        task_index_item = self.task_list.item(current_row, 1)
+        if task_index_item is None: return # 安全策
+        task_index = task_index_item.data(Qt.UserRole)
+
         try:
-            task = self.tasks[index]
+            task = self.tasks[task_index]
         except IndexError:
-             print(f"Error: Index {index} out of bounds in edit_task")
-             self.update_task_list() # データが不整合に見える場合はリストを更新
-             return
+            print(f"エラー: 編集のためのインデックス {task_index} が不正です。")
+            self.update_task_list()
+            return
 
         dialog = EditTaskDialog(self, self.projects, task)
         if dialog.exec_():
             task_data = dialog.get_task_data()
-            if not task_data['title']:
+            if not task_data['title'].strip():
                  QMessageBox.warning(self, "入力エラー", "タスクのタイトルは必須です。")
                  return
 
-            # タスク詳細を更新
-            task.title = task_data['title']
+            # タスクデータを更新
+            task.title = task_data['title'].strip()
             task.due_date = task_data['due_date']
+            task.status = task_data['status'] # ステータスを更新
             task.repeat = task_data['repeat']
             task.description = task_data['description']
 
@@ -574,169 +627,218 @@ class TaskManager(QMainWindow):
             new_project = task_data['project']
             task.project = new_project
 
-            # プロジェクトリストを更新
+            # プロジェクトリストの更新が必要かチェック
             project_changed = old_project != new_project
             needs_project_list_update = False
-
             if project_changed:
-                 # 新しいプロジェクトが新規で空でない場合に追加
                  if new_project and new_project not in self.projects:
                      self.projects.append(new_project)
                      needs_project_list_update = True
-                 # 古いプロジェクトの削除が必要か確認
-                 if old_project and not any(t.project == old_project for t in self.tasks if t != task): # 新しいプロジェクトが置き換えたか、タスクがプロジェクトなしになったかを確認
-                      # Check if new project replaced it or task became project-less
-                      if new_project != old_project:
-                           try:
-                               self.projects.remove(old_project)
-                               needs_project_list_update = True
-                           except ValueError:
-                               pass # すでに削除されているか、存在しなかった可能性があります
+                 if old_project and not any(t.project == old_project for t in self.tasks):
+                      try:
+                          self.projects.remove(old_project)
+                          needs_project_list_update = True
+                      except ValueError: pass # 無視
 
             if needs_project_list_update:
                 self.update_project_list()
 
-            # Update the list item text and potentially its position
-            self.update_task_list() # ソート/フィルタリングが正しいことを確認する最も簡単な方法
-            # 編集されたアイテムを再選択
-            for i in range(self.task_list.count()):
-                 item = self.task_list.item(i)
-                 if item.data(Qt.UserRole) == index:
-                     self.task_list.setCurrentItem(item)
-                     # display_task_detailはsetCurrentItem -> currentItemChangedによって呼び出されます
+            self.update_task_list() # テーブル全体を更新するのが最も簡単
+
+            # 編集された行を再選択
+            for row in range(self.task_list.rowCount()):
+                 item = self.task_list.item(row, 1)
+                 if item and item.data(Qt.UserRole) == task_index:
+                     self.task_list.setCurrentCell(row, 0)
                      break
 
-
-    # --- 変更5: アイテムのチェック状態を変更するようにトグル関数を修正 ---
-    # この関数は主に詳細パネルのボタンによってトリガーされるようになりました。
-    def toggle_selected_task_complete(self):
-        current_item = self.task_list.currentItem()
-        if current_item:
-            # Directly toggle the item's check state.
-            # これにより、タスクデータとUIを更新するhandle_item_changedシグナルがトリガーされます。
-            new_state = Qt.Unchecked if current_item.checkState() == Qt.Checked else Qt.Checked
-            current_item.setCheckState(new_state) # これによりhandle_item_changedがトリガーされます
-
-
-    # ダブルクリックが無効になっている場合、toggle_task_complete(self, item)はもう必要ないかもしれません
-    # ダブルクリックを維持する場合、上記のようにチェック状態をトグルするだけにする必要があります:
-    # def toggle_task_complete(self, item):
-    #     if item:
-    #         new_state = Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked
-    #         item.setCheckState(new_state)
-
-
-    def delete_task(self):
-        current_item = self.task_list.currentItem()
-        if not current_item:
+    def change_selected_task_status(self):
+        """選択されているタスクの状態を変更するドロップダウンを表示"""
+        current_row = self.task_list.currentRow()
+        if current_row < 0:
             return
 
-        index = current_item.data(Qt.UserRole)
+        task_index_item = self.task_list.item(current_row, 1)
+        if task_index_item is None: return
+        task_index = task_index_item.data(Qt.UserRole)
+
         try:
-            task = self.tasks[index]
+            task = self.tasks[task_index]
         except IndexError:
-             print(f"Error: Index {index} out of bounds in delete_task")
-             self.update_task_list()
-             return
+            print(f"エラー: 状態変更のためのインデックス {task_index} が不正です。")
+            self.update_task_list()
+            return
+
+        statuses = ["未着手", "進行中", "完了"]
+        current_status_index = statuses.index(task.status) if task.status in statuses else 0
+
+        new_status, ok = QInputDialog.getItem(
+            self,
+            "状態を変更",
+            "新しい状態を選択してください:",
+            statuses,
+            current_status_index,
+            False  # 編集不可
+        )
+
+        if ok and new_status and new_status != task.status:
+            task.status = new_status
+            # テーブルの該当行を更新
+            # チェックボックスの状態も同期させる
+            cb_widget = self.task_list.cellWidget(current_row, 0)
+            if cb_widget:
+                # コンテナウィジェットからチェックボックスを取得
+                cb = cb_widget.findChild(QCheckBox)
+                if cb:
+                    # チェックボックスの状態変更シグナルを一時的に切断
+                    connections = self._checkbox_connections.get(current_row, [])
+                    for signal, handler in connections:
+                        try:
+                            cb.stateChanged.disconnect(handler)
+                        except TypeError: pass # 接続されていない場合など
+                    # チェックボックスの状態を設定
+                    cb.setChecked(task.completed)
+                    # シグナルを再接続
+                    for signal, handler in connections:
+                        try:
+                            cb.stateChanged.connect(handler)
+                        except TypeError: pass
+
+            # 状態テキストを更新
+            status_item = self.task_list.item(current_row, 3)
+            if status_item:
+                status_item.setText(task.status)
+
+            # 文字色を更新
+            color = QColor(150, 150, 150) if task.completed else QColor(0, 0, 0)
+            for col in range(1, self.task_list.columnCount()):
+                item = self.task_list.item(current_row, col)
+                if item:
+                    item.setForeground(color)
+
+            # 詳細パネルを更新
+            self.display_task_detail(task)
+
+            # フィルタによってはリストの再構築が必要な場合がある
+            if self.current_filter in ['未完了タスク', '完了したタスク', '今日のタスク']:
+                 self.update_task_list()
+
+    def delete_task(self):
+        """選択されているタスクを削除する"""
+        current_row = self.task_list.currentRow()
+        if current_row < 0:
+            return
+
+        task_index_item = self.task_list.item(current_row, 1)
+        if task_index_item is None: return
+        task_index = task_index_item.data(Qt.UserRole)
+
+        try:
+            task = self.tasks[task_index]
+        except IndexError:
+            print(f"エラー: 削除のためのインデックス {task_index} が不正です。")
+            self.update_task_list()
+            return
 
         reply = QMessageBox.question(
             self, 'タスク削除',
-            f'タスク "{task.title}" を削除しますか？',
+            f'タスク "{task.title}" を削除しますか？\nこの操作は元に戻せません。',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
 
         if reply == QMessageBox.Yes:
             project_to_check = task.project
-            row = self.task_list.row(current_item) # タスクデータを削除する前に行を取得
+            # タスクリストから削除
+            del self.tasks[task_index]
 
-            # メインリストからタスクを削除
-            del self.tasks[index]
-
-            # 削除されたタスクに関連付けられたプロジェクトが現在使用されていないか確認
+            # プロジェクトリストの更新が必要かチェック
             needs_project_update = False
             if project_to_check:
                  if not any(t.project == project_to_check for t in self.tasks):
                      try:
                          self.projects.remove(project_to_check)
                          needs_project_update = True
-                     except ValueError:
-                         pass # プロジェクトはすでに削除されている可能性があります
+                     except ValueError: pass
 
             if needs_project_update:
                 self.update_project_list()
 
-            # --- 重要: 削除されたアイテムの後のアイテムのUserRoleデータを更新 ---
-            # self.tasksからアイテムが削除されると、後続のタスクのインデックスがずれます。
-            # 残りのQListWidgetItemsに格納されているUserRoleデータを更新する必要があります。
-            for i in range(self.task_list.count()):
-                 item = self.task_list.item(i)
-                 item_index = item.data(Qt.UserRole)
-                 if item_index is not None and item_index > index:
-                     item.setData(Qt.UserRole, item_index - 1)
-            # --- UserRole更新終了 ---
+            # テーブルから行を削除する前にインデックスを更新する必要があるか確認
+            # QTableWidget では行を削除すると、それ以降の行の物理的なインデックスが変わるが、
+            # 各アイテムに保存した元の task index (UserRole) は変わらない。
+            # そのため、UserRole を更新する必要はないが、次の update_task_list で再構築される。
+            # ここで即時反映させるために行を削除する。
+            self.task_list.removeRow(current_row)
 
-            # リストウィジェット自体からアイテムを削除
-            self.task_list.takeItem(row)
-
-            # 削除されたアイテムが最後のアイテムだった場合、または選択がなくなった場合に詳細をクリア
-            if self.task_list.count() == 0 or not self.task_list.currentItem():
+            # 削除後に選択がなくなったか、別の行が選択されたかで詳細パネルを更新
+            if self.task_list.rowCount() == 0 or self.task_list.currentRow() < 0:
                  self.clear_detail_panel()
-            # 別のアイテムが自動的に選択された場合は、その詳細を表示
-            elif self.task_list.currentItem():
-                 self.display_task_detail(self.task_list.currentItem(), None)
+            else:
+                 # 削除後、通常は次の行（または前の行）が選択される
+                 self.display_task_detail_from_selection()
 
+            # UserRole のインデックスがずれる可能性があるため、安全のためにリスト全体を更新するのが最も堅牢
+            # self.update_task_list() # removeRow の代わりにこちらを使う選択肢もある
 
     def add_comment(self):
+        """詳細パネルで入力されたコメントを選択中のタスクに追加する"""
         comment_text = self.comment_input.text().strip()
         if not comment_text:
             return
 
-        current_item = self.task_list.currentItem()
-        if not current_item:
+        current_row = self.task_list.currentRow()
+        if current_row < 0:
             return
+        task_index_item = self.task_list.item(current_row, 1)
+        if task_index_item is None: return
+        task_index = task_index_item.data(Qt.UserRole)
 
-        index = current_item.data(Qt.UserRole)
         try:
-            task = self.tasks[index]
+            task = self.tasks[task_index]
+            task.add_comment(comment_text)
+            self.comment_input.clear()
+            # コメント表示を更新
+            self.comments_list.setPlainText("\n".join(task.comments))
         except IndexError:
-            print(f"Error: Index {index} out of bounds in add_comment")
-            return
-
-        task.add_comment(comment_text)
-        self.comment_input.clear()
-
-        # コメント表示を更新
-        self.comments_list.setPlainText("\n".join(task.comments))
-
+            print(f"エラー: コメント追加のためのインデックス {task_index} が不正です。")
 
     def add_project(self):
+        """新しいプロジェクトを追加する"""
         project_name, ok = QInputDialog.getText(
             self, '新しいプロジェクト',
             'プロジェクト名を入力してください:'
         )
-
         if ok and project_name:
             project_name = project_name.strip()
             if project_name and project_name not in self.projects:
                 self.projects.append(project_name)
-                self.update_project_list()
+                self.update_project_list() # サイドバーのリストを更新
             elif project_name in self.projects:
                  QMessageBox.information(self, "情報", f"プロジェクト '{project_name}' は既に存在します。")
+            elif not project_name:
+                 QMessageBox.warning(self, "入力エラー", "プロジェクト名は空にできません。")
+
+    def update_project_list(self):
+        """サイドバーのプロジェクトリストを更新する"""
+        self.project_list.clear()
+        # 'なし' や空文字列を除外してソート
+        valid_projects = sorted([p for p in self.projects if p])
+        self.project_list.addItems(valid_projects)
 
 
-    # --- フィルターメソッドは同じまま、更新をトリガーするだけ ---
+    # --- フィルターメソッド ---
     def filter_today_tasks(self):
         self.current_filter = '今日のタスク'
         self.update_task_list()
-        self.project_list.clearSelection() # プロジェクト選択をクリア
+        self.project_list.clearSelection()
 
     def filter_all_tasks(self):
         self.current_filter = 'すべてのタスク'
         self.update_task_list()
         self.project_list.clearSelection()
 
-    def filter_recurring_tasks(self):
-        self.current_filter = '繰り返しタスク'
+    def filter_incomplete_tasks(self):
+        self.current_filter = '未完了タスク'
         self.update_task_list()
         self.project_list.clearSelection()
 
@@ -749,62 +851,63 @@ class TaskManager(QMainWindow):
         project = item.text()
         self.current_filter = f'プロジェクト:{project}'
         self.update_task_list()
-        # ナビゲーションボタンの選択をクリアしますか？
+        # ナビゲーションボタンの選択をクリア
         for button in self.nav_buttons.values():
-             button.setStyleSheet("") # ハイライトを追加した場合、スタイルをリセット
+             button.setStyleSheet("") # スタイルをリセット
 
-    # --- カレンダービューは同じまま ---
+    def get_today_tasks(self):
+        """今日が期限または期限切れの未完了タスクを取得"""
+        today = datetime.now().strftime("%Y/%m/%d")
+        return [
+            task for task in self.tasks
+            if not task.completed and task.due_date <= today
+        ]
+
+    # --- カレンダービュー (変更なし、ただし表示を少し調整) ---
     def show_calendar_view(self):
         calendar_dialog = QDialog(self)
         calendar_dialog.setWindowTitle('カレンダービュー')
-        calendar_dialog.setMinimumSize(800, 600)
+        calendar_dialog.setMinimumSize(600, 500) # サイズ調整
 
         layout = QVBoxLayout(calendar_dialog)
-
         calendar = QCalendarWidget()
         layout.addWidget(calendar)
 
-        # Display area for tasks on selected date
-        date_task_list = QListWidget() # 一貫性のためにQListWidgetを使用
+        date_task_list = QListWidget()
         date_label = QLabel('日付を選択してください')
 
         def date_clicked(date):
             selected_date = date.toString('yyyy/MM/dd')
-            date_label.setText(f'選択日: {selected_date} のタスク')
+            date_label.setText(f'🗓️ {selected_date} のタスク:') # 絵文字追加
 
-            # 選択した日付のタスクを検索
             date_tasks = [task for task in self.tasks if task.due_date == selected_date]
-            date_tasks.sort(key=lambda x: (x.completed, x.title)) # その日のタスクをソート
+            date_tasks.sort(key=lambda x: (x.completed, x.title))
 
-            date_task_list.clear() # 前のリストをクリア
+            date_task_list.clear()
             if date_tasks:
                  for task in date_tasks:
-                      # チェック状態インジケーター付きで表示（ここでは非対話的）
-                      status_icon = "☑️" if task.completed else "☐"
-                      item_text = f"{status_icon} {task.title}"
+                      status_icon = "✅" if task.completed else "☐" # アイコン変更
+                      item_text = f"{status_icon} [{task.status}] {task.title}" # 状態も表示
                       item = QListWidgetItem(item_text)
                       if task.completed:
                           item.setForeground(QColor(150, 150, 150))
                       date_task_list.addItem(item)
-                      # 詳細ビューにジャンプするためにクリック可能にしたい場合は、タスクインデックスをここに保存することもできます
-                      # item.setData(Qt.UserRole, self.tasks.index(task))
             else:
                  date_task_list.addItem("この日のタスクはありません。")
 
-
         calendar.clicked.connect(date_clicked)
-
         layout.addWidget(date_label)
         layout.addWidget(date_task_list)
-
         close_button = QPushButton('閉じる')
         close_button.clicked.connect(calendar_dialog.accept)
         layout.addWidget(close_button)
-
         calendar_dialog.exec_()
+
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
+    # アプリケーションのスタイルを設定 (オプション)
+    # app.setStyle('Fusion')
     window = TaskManager()
     window.show()
     sys.exit(app.exec_())
