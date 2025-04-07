@@ -9,6 +9,8 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt, QDate
 from PyQt5.QtGui import  QColor
+# 日報生成ツールのインポートを追加
+from backlogdaily import BacklogDailyReportApp
 
 class Task:
     """タスクを表すクラス"""
@@ -238,6 +240,13 @@ class TaskManager(QMainWindow):
         add_project_btn = QPushButton('➕ プロジェクト追加')
         add_project_btn.clicked.connect(self.add_project)
         nav_layout.addWidget(add_project_btn)
+        
+        # 日報生成ボタンを追加
+        daily_report_btn = QPushButton('📝 日報生成')
+        daily_report_btn.clicked.connect(self.open_daily_report)
+        daily_report_btn.setStyleSheet("background-color: #f0f0f0; font-weight: bold;")
+        nav_layout.addWidget(daily_report_btn)
+        
         nav_layout.addStretch()
         nav_widget = QWidget()
         nav_widget.setLayout(nav_layout)
@@ -350,6 +359,16 @@ class TaskManager(QMainWindow):
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
         self.clear_detail_panel()
+        
+    # 日報生成ツールを開く関数を追加
+    def open_daily_report(self):
+        """日報生成ツールを開く"""
+        try:
+            # BacklogDailyReportAppのインスタンスを作成して表示
+            self.daily_report_app = BacklogDailyReportApp()
+            self.daily_report_app.show()
+        except Exception as e:
+            QMessageBox.critical(self, "エラー", f"日報生成ツールの起動に失敗しました。\n\nエラー詳細: {str(e)}")
 
     def update_task_list(self):
         """QTableWidget にタスクリストを表示/更新する"""
