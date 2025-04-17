@@ -1,180 +1,160 @@
-import re
 import os
-from PyQt5.QtWidgets import (QWidget, QVBoxLayout, 
-                            QHBoxLayout, QPushButton, QCheckBox, QLabel, QMessageBox, QDialog, QDialogButtonBox, QTableWidget,
-                            QTableWidgetItem, QHeaderView)
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
+from PyQt5.QtWidgets import (QVBoxLayout, 
+                            QHBoxLayout, QPushButton, QMessageBox, QDialog, QFormLayout, QLineEdit)
 
-class SettingsDialog(QDialog):
-    """バックログの設定を管理するダイアログ"""
+from backlogServer import BacklogService
+
+# --- BacklogSettingsDialog ---
+class BacklogSettingsDialog(QDialog):
+    """Backlog設定を管理するダイアログ"""
     def __init__(self, parent=None):
-        super(SettingsDialog, self).__init__(parent)
-        self.settings_pairs = []
-        self.initUI()
-        self.task_details = {}  # タスク詳細情報を保存する辞書
-        self.loadSettings()
+        super().__init__(parent)
+        self.setWindowTitle('Backlog設定')
+        self.setMinimumWidth(500)
+        self.setup_ui()
+        self.load_settings()
         
-    def initUI(self):
-        self.setWindowTitle('バックログ設定')
-        self.setMinimumWidth(600)
-        self.setMinimumHeight(300)
-        
+    def setup_ui(self):
         layout = QVBoxLayout(self)
         
-        # 説明ラベル
-        label = QLabel('バックログのURLとAPIキーの設定（複数設定可能）:')
-        label.setFont(QFont('Arial', 11))
-        layout.addWidget(label)
+        form_layout = QFormLayout()
         
-        # 設定テーブル
-        self.table = QTableWidget(0, 5)  # 行数0, 列数5 (名前, URL, APIキー, 無効チェックボックス, 削除ボタン用)
-        self.table.setHorizontalHeaderLabels(['Name', 'Backlog URL', 'API Key', '無効', ''])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Fixed)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
-        self.table.setColumnWidth(3, 60)
-        self.table.setColumnWidth(4, 60)
-        layout.addWidget(self.table)
+        # Backlog URL
+        self.base_url_edit = QLineEdit()
+        self.base_url_edit.setPlaceholderText('https://your-space.backlog.jp')
+        form_layout.addRow('Backlog URL:', self.base_url_edit)
         
-        # 追加ボタン
-        add_button = QPushButton('設定を追加')
-        add_button.clicked.connect(self.addNewRow)
-        layout.addWidget(add_button)
+        # API Key
+        self.api_key_edit = QLineEdit()
+        self.api_key_edit.setPlaceholderText('APIキーを入力')
+        form_layout.addRow('APIキー:', self.api_key_edit)
         
-        # OKとキャンセルボタン
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.saveSettings)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        # プロジェクト名
+        self.project_name_edit = QLineEdit()
+        self.project_name_edit.setPlaceholderText('プロジェクト名')
+        form_layout.addRow('プロジェクト名:', self.project_name_edit)
         
-        self.setLayout(layout)
-
+        # プロジェクトID
+        self.project_id_edit = QLineEdit()
+        self.project_id_edit.setPlaceholderText('プロジェクトID (例: PROJ)')
+        form_layout.addRow('プロジェクトID:', self.project_id_edit)
         
-    def loadSettings(self):
-        """settings.pyから設定を読み込む"""
-        # settings.pyのパスを取得
-        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
+        layout.addLayout(form_layout)
         
-        if not os.path.exists(settings_path):
-            return
-            
-        with open(settings_path, 'r', encoding='utf-8') as file:
-            content = file.read()
+        # 接続テストボタン
+        test_button = QPushButton('接続テスト')
+        test_button.clicked.connect(self.test_connection)
+        layout.addWidget(test_button)
         
-        # BACKLOG_CREDENTIALSリストを抽出
-        # リスト全体を文字列として取得
-        credentials_pattern = r'BACKLOG_CREDENTIALS\s*=\s*\[(.*?)\]'
-        credentials_match = re.search(credentials_pattern, content, re.DOTALL)
+        # ボタンレイアウト
+        button_layout = QHBoxLayout()
+        cancel_button = QPushButton('キャンセル')
+        cancel_button.clicked.connect(self.reject)
+        save_button = QPushButton('保存')
+        save_button.clicked.connect(self.save_settings)
+        button_layout.addWidget(cancel_button)
+        button_layout.addWidget(save_button)
+        layout.addLayout(button_layout)
         
-        if not credentials_match:
-            return
-        
-        credentials_str = credentials_match.group(1)
-        
-        # 各資格情報エントリを抽出
-        entry_pattern = r'\{\s*\'name\'\s*:\s*"([^"]*)"\s*,\s*\'base_url\'\s*:\s*"([^"]*)"\s*,\s*\'api_key\'\s*:\s*"([^"]*)"\s*(?:,\s*\'disabled\'\s*:\s*(True|False))?\s*\}'
-        entries = re.findall(entry_pattern, credentials_str)
-        
-        # 設定ペアをクリアして新しいデータで更新
-        self.settings_pairs = []
-        
-        for entry in entries:
-            name, url, key = entry[0], entry[1], entry[2]
-            disabled = True if entry[3] == 'True' else False
-            self.settings_pairs.append((name, url, key, disabled))
-        
-        # テーブルに表示
-        self.updateTable()
-    
-    def updateTable(self):
-        """テーブルを現在の設定で更新"""
-        self.table.setRowCount(len(self.settings_pairs))
-        
-        for row, (name, url, key, disabled) in enumerate(self.settings_pairs):
-            # 名前
-            name_item = QTableWidgetItem(name)
-            self.table.setItem(row, 0, name_item)
-            
-            # URL
-            url_item = QTableWidgetItem(url)
-            self.table.setItem(row, 1, url_item)
-            
-            # APIキー
-            key_item = QTableWidgetItem(key)
-            self.table.setItem(row, 2, key_item)
-            
-            # 無効チェックボックス
-            checkbox = QCheckBox()
-            checkbox.setChecked(disabled)
-            checkbox_widget = QWidget()
-            checkbox_layout = QHBoxLayout(checkbox_widget)
-            checkbox_layout.addWidget(checkbox)
-            checkbox_layout.setAlignment(Qt.AlignCenter)
-            checkbox_layout.setContentsMargins(0, 0, 0, 0)
-            self.table.setCellWidget(row, 3, checkbox_widget)
-            
-            # 削除ボタン
-            delete_button = QPushButton('削除')
-            delete_button.clicked.connect(lambda _, r=row: self.deleteRow(r))
-            
-            self.table.setCellWidget(row, 4, delete_button)
-    
-    def addNewRow(self):
-        """新しい設定行を追加"""
-        self.settings_pairs.append(("", "", "", False))
-        self.updateTable()
-        
-    def deleteRow(self, row):
-        """指定した行を削除"""
-        if 0 <= row < len(self.settings_pairs):
-            self.settings_pairs.pop(row)
-            self.updateTable()
-    
-    def saveSettings(self):
-        """設定を取得してsettings.pyに保存"""
-        # テーブルから現在の値を取得
-        self.settings_pairs = []
-        for row in range(self.table.rowCount()):
-            name = self.table.item(row, 0).text().strip()
-            url = self.table.item(row, 1).text().strip()
-            key = self.table.item(row, 2).text().strip()
-            disabled = self.table.cellWidget(row, 3).findChild(QCheckBox).isChecked()
-            
-            if name and url and key:  # すべてのフィールドが入力されている場合のみ追加
-                self.settings_pairs.append((name, url, key, disabled))
-        
-        if not self.settings_pairs:
-            QMessageBox.warning(self, '警告', '少なくとも1つの有効な設定が必要です。')
-            return
-        
-        # settings.pyに書き込み
-        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
-        
+    def load_settings(self):
+        """設定ファイルから設定を読み込む"""
         try:
-            with open(settings_path, 'w', encoding='utf-8') as file:
-                file.write("# Multiple Backlog credentials\n")
-                file.write("BACKLOG_CREDENTIALS = [\n")
-                
-                for i, (name, url, key, disabled) in enumerate(self.settings_pairs):
-                    file.write("    {\n")
-                    file.write(f"        'name': \"{name}\",\n")
-                    file.write(f"        'base_url': \"{url}\",\n")
-                    file.write(f"        'api_key': \"{key}\",\n")
-                    file.write(f"        'disabled': {disabled}\n")
-                    
-                    # 最後のエントリ以外はカンマを追加
-                    if i < len(self.settings_pairs) - 1:
-                        file.write("    },\n")
-                    else:
-                        file.write("    }\n")
-                
-                file.write("    # Add more credential sets as needed\n")
-                file.write("]\n")
+            # BacklogServiceから設定を取得
+            active_projects = BacklogService.get_project_list()
+            if active_projects:
+                project = active_projects[0]
+                self.base_url_edit.setText(project.get('base_url', ''))
+                self.api_key_edit.setText(project.get('api_key', ''))
+                self.project_name_edit.setText(project.get('name', ''))
+                self.project_id_edit.setText(project.get('id', ''))
+        except Exception as e:
+            QMessageBox.warning(self, "設定読み込みエラー", f"設定の読み込みに失敗しました: {str(e)}")
             
-            QMessageBox.information(self, '成功', '設定が保存されました。')
+    def save_settings(self):
+        """設定を保存する"""
+        base_url = self.base_url_edit.text().strip()
+        api_key = self.api_key_edit.text().strip()
+        project_name = self.project_name_edit.text().strip()
+        project_id = self.project_id_edit.text().strip()
+        
+        if not base_url or not api_key:
+            QMessageBox.warning(self, "入力エラー", "BacklogのURLとAPIキーは必須です。")
+            return
+            
+        if not project_name:
+            project_name = "Backlog"  # デフォルト名
+            
+        # 設定ファイルにデータを保存
+        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
+        
+        # 既存の設定を読み込む
+        settings_data = {}
+        try:
+            if os.path.exists(settings_path):
+                with open(settings_path, 'r', encoding='utf-8') as f:
+                    settings_content = f.read()
+                    # 既存の変数を抽出（簡易的な方法）
+                    if 'BACKLOG_CREDENTIALS' in settings_content:
+                        # ここでは簡易的な処理のため、既存のファイルを読み込んで書き換える
+                        # 実際には、より堅牢なパーシングが必要
+                        pass
+        except Exception as e:
+            QMessageBox.warning(self, "設定読み込みエラー", f"既存の設定の読み込みに失敗しました: {str(e)}")
+            
+        # 新しい設定内容
+        new_settings = f"""# Backlog設定ファイル
+BACKLOG_CREDENTIALS = [
+    {{
+        'name': '{project_name}',
+        'id': '{project_id}',
+        'base_url': '{base_url}',
+        'api_key': '{api_key}',
+        'disabled': False
+    }}
+]
+"""
+        try:
+            with open(settings_path, 'w', encoding='utf-8') as f:
+                f.write(new_settings)
+            QMessageBox.information(self, "設定保存", "Backlog設定を保存しました。")
             self.accept()
         except Exception as e:
-            QMessageBox.critical(self, 'エラー', f'設定の保存に失敗しました: {str(e)}')
+            QMessageBox.critical(self, "設定保存エラー", f"設定の保存に失敗しました: {str(e)}")
+            
+    def test_connection(self):
+        """Backlogへの接続をテストする"""
+        base_url = self.base_url_edit.text().strip()
+        api_key = self.api_key_edit.text().strip()
+        
+        if not base_url or not api_key:
+            QMessageBox.warning(self, "入力エラー", "BacklogのURLとAPIキーを入力してください。")
+            return
+            
+        try:
+            # 一時的なBacklogServiceインスタンスを作成
+            temp_project = {
+                'name': 'テスト接続',
+                'base_url': base_url,
+                'api_key': api_key
+            }
+            
+            # 新しいBacklogServiceインスタンスを作成して接続テスト
+            from backlogServer import BacklogService
+            service = BacklogService()
+            service.project = temp_project
+            service.base_url = base_url
+            service.api_key = api_key
+            
+            # 接続テスト
+            user_info = service.get_myself()
+            
+            if user_info and 'id' in user_info:
+                QMessageBox.information(
+                    self, 
+                    "接続成功", 
+                    f"Backlogに正常に接続できました。\nユーザー: {user_info.get('name', 'Unknown')}"
+                )
+            else:
+                QMessageBox.warning(self, "接続警告", "接続はできましたが、ユーザー情報を取得できませんでした。")
+        except Exception as e:
+            QMessageBox.critical(self, "接続エラー", f"Backlogへの接続に失敗しました。\n\nエラー詳細: {str(e)}")

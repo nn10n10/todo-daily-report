@@ -190,3 +190,48 @@ class BacklogService:
         response = requests.get(url, params=params)
         response.raise_for_status()
         return response.json()
+
+    def get_tasks(self) -> List[Dict]:
+        """自分に割り当てられたタスクをTask用に整形して取得"""
+        backlog_tasks = self.get_my_tasks()
+        
+        processed_tasks = []
+        for task in backlog_tasks:
+            # Backlogのステータスをローカルステータスに変換
+            status_mapping = {
+                '未対応': '未着手',
+                '処理中': '進行中',
+                '処理済み': '完了',
+                '完了': '完了'
+            }
+            
+            status = status_mapping.get(task['status'], '未着手')
+            
+            # 日付フォーマットを変換 (YYYY-MM-DD to YYYY/MM/DD)
+            due_date = ""
+            if task.get('dueDate'):
+                try:
+                    date_parts = task['dueDate'].split('-')
+                    due_date = f"{date_parts[0]}/{date_parts[1]}/{date_parts[2]}"
+                except (ValueError, IndexError):
+                    due_date = task['dueDate']  # 変換できない場合はそのまま
+            
+            # プロジェクト名を取得
+            project_name = f"Backlog: {self.project['name']}"
+            
+            # タスクへのURLを構築
+            issue_key = task.get('issueKey', '')
+            source_url = f"{self.base_url}/view/{issue_key}" if issue_key else ""
+            
+            processed_tasks.append({
+                'title': task['summary'],
+                'description': task.get('description', ''),
+                'due_date': due_date,
+                'status': status,
+                'project': project_name,
+                'issue_key': issue_key,
+                'project_id': self.project.get('id', ''),
+                'url': source_url
+            })
+            
+        return processed_tasks

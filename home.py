@@ -1,5 +1,5 @@
-import sys
-from datetime import datetime
+import sys, os
+from datetime import datetime, timedelta
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QMainWindow, QVBoxLayout, QHBoxLayout,
     QTableWidget, QTextEdit, QPushButton, QLabel, QTableWidgetItem,
@@ -11,10 +11,14 @@ from PyQt5.QtCore import Qt, QDate
 from PyQt5.QtGui import  QColor
 # 日報生成ツールのインポートを追加
 from backlogdaily import BacklogDailyReportApp
+# BacklogServiceのインポートを追加
+from backlogServer import BacklogService
+from settingDialog import BacklogSettingsDialog
 
 class Task:
     """タスクを表すクラス"""
-    def __init__(self, title, due_date, repeat=None, description='', status='未着手', project=''):
+    def __init__(self, title, due_date, repeat=None, description='', status='未着手', project='', 
+                source='local', issue_key=None, backlog_project_id=None, source_url=None):
         self.title = title
         self.due_date = due_date
         self.repeat = repeat  # None, "daily", "weekly", "monthly"
@@ -28,6 +32,11 @@ class Task:
         self.project = project
         self.comments = []
         self.creation_date = datetime.now().strftime("%Y/%m/%d")
+        # Backlog関連の属性を追加
+        self.source = source          # 'local' または 'backlog'
+        self.issue_key = issue_key    # Backlogのissue key (BLG-123 など)
+        self.backlog_project_id = backlog_project_id  # BacklogのプロジェクトID
+        self.source_url = source_url  # Backlogのタスクへの直接リンクURL
 
     @property
     def completed(self):
@@ -193,25 +202,21 @@ class TaskManager(QMainWindow):
         self.projects = []
         # QTableWidget のセルウィジェットの変更シグナル接続を管理するための辞書
         self._checkbox_connections = {}
+        
+        # BacklogServiceの初期化
+        try:
+            self.backlog_service = BacklogService()
+            self.backlog_connected = True
+        except Exception as e:
+            self.backlog_connected = False
+            print(f"Backlog接続エラー: {str(e)}")
 
         # サンプルデータ (画像に合わせて更新)
         self.add_sample_tasks()
 
         self.setup_ui()
         self.update_task_list()
-
-    def add_sample_tasks(self):
-        """画像に基づいたサンプルタスクを追加"""
-        tasks = [
-            Task('ゴミ出し', '2025/03/26', 'weekly', '燃えるゴミの日', status='完了', project='家事'),
-            Task('報告書を提出', '2025/03/30', None, '月次報告書をまとめて提出する', status='未着手', project='仕事'),
-            Task('プロジェクト会議', '2025/03/28', 'monthly', '毎月のプロジェクト進捗確認会議を実施。', status='進行中', project='仕事'),
-        ]
-        for task in tasks:
-            self.tasks.append(task)
-            if task.project and task.project not in self.projects:
-                self.projects.append(task.project)
-
+        
     def setup_ui(self):
         main_widget = QWidget()
         main_layout = QHBoxLayout()
@@ -232,6 +237,17 @@ class TaskManager(QMainWindow):
             button.clicked.connect(func)
             nav_layout.addWidget(button)
             self.nav_buttons[label] = button
+            
+        # Backlog関連のボタンを追加
+        nav_layout.addWidget(QLabel('🔄 Backlog 連携'))
+        refresh_backlog_btn = QPushButton('Backlogタスク更新')
+        refresh_backlog_btn.clicked.connect(self.fetch_backlog_tasks)
+        nav_layout.addWidget(refresh_backlog_btn)
+        
+        backlog_settings_btn = QPushButton('Backlog設定')
+        backlog_settings_btn.clicked.connect(self.open_backlog_settings)
+        nav_layout.addWidget(backlog_settings_btn)
+        
         nav_layout.addWidget(QLabel('📂 プロジェクト'))
         self.project_list = QListWidget() # QListWidgetのまま
         self.project_list.itemClicked.connect(self.filter_by_project)
@@ -360,15 +376,81 @@ class TaskManager(QMainWindow):
         self.setCentralWidget(main_widget)
         self.clear_detail_panel()
         
-    # 日報生成ツールを開く関数を追加
+    # 日報生成ツールを開く関数を更新
     def open_daily_report(self):
         """日報生成ツールを開く"""
         try:
+            # 選択されたタスクを取得
+            selected_tasks = []
+            for row in range(self.task_list.rowCount()):
+                # 選択状態の行を確認
+                if self.task_list.item(row, 0) and self.task_list.item(row, 0).isSelected():
+                    # タスクのインデックスを取得
+                    task_index = self.task_list.item(row, 1).data(Qt.UserRole)
+                    if 0 <= task_index < len(self.tasks):
+                        selected_tasks.append(self.tasks[task_index])
+            
+            # 選択されたタスクがなければ確認
+            if not selected_tasks:
+                reply = QMessageBox.question(
+                    self, 
+                    "タスク選択",
+                    "タスクが選択されていません。現在表示されているすべてのタスクを使用しますか？",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No
+                )
+                
+                if reply == QMessageBox.Yes:
+                    # 現在表示されているすべてのタスクを使用
+                    for row in range(self.task_list.rowCount()):
+                        task_index = self.task_list.item(row, 1).data(Qt.UserRole)
+                        if 0 <= task_index < len(self.tasks):
+                            selected_tasks.append(self.tasks[task_index])
+                else:
+                    # 空のリストでダイアログを開く
+                    pass
+            
             # BacklogDailyReportAppのインスタンスを作成して表示
-            self.daily_report_app = BacklogDailyReportApp()
+            from backlogdaily import BacklogDailyReportApp
+            self.daily_report_app = BacklogDailyReportApp(selected_tasks)
             self.daily_report_app.show()
         except Exception as e:
             QMessageBox.critical(self, "エラー", f"日報生成ツールの起動に失敗しました。\n\nエラー詳細: {str(e)}")
+
+    def fetch_backlog_tasks(self):
+        """Backlogからタスクを取得して更新"""
+        if not self.backlog_connected:
+            QMessageBox.warning(self, "Backlog接続エラー", "Backlogサービスに接続できません。設定を確認してください。")
+            return
+
+        try:
+            backlog_tasks = self.backlog_service.get_tasks()
+            for task_data in backlog_tasks:
+                new_task = Task(
+                    title=task_data['title'],
+                    due_date=task_data['due_date'],
+                    status=task_data['status'],
+                    repeat=None,  # Backlogタスクには繰り返し設定がない
+                    description=task_data['description'],
+                    project=task_data['project'],
+                    source='backlog',
+                    issue_key=task_data['issue_key'],
+                    backlog_project_id=task_data['project_id'],
+                    source_url=task_data['url']
+                )
+                self.tasks.append(new_task)
+                if new_task.project and new_task.project not in self.projects:
+                    self.projects.append(new_task.project)
+            self.update_project_list()
+            self.update_task_list()
+            QMessageBox.information(self, "Backlogタスク更新", "Backlogタスクを正常に更新しました。")
+        except Exception as e:
+            QMessageBox.critical(self, "Backlog更新エラー", f"Backlogタスクの取得に失敗しました。\n\nエラー詳細: {str(e)}")
+
+    def open_backlog_settings(self):
+        """Backlog設定ダイアログを開く"""
+        dialog = BacklogSettingsDialog(self)
+        dialog.exec_()
 
     def update_task_list(self):
         """QTableWidget にタスクリストを表示/更新する"""
@@ -844,6 +926,38 @@ class TaskManager(QMainWindow):
         valid_projects = sorted([p for p in self.projects if p])
         self.project_list.addItems(valid_projects)
 
+    def add_sample_tasks(self):
+        """サンプルタスクを追加する (テスト用)"""
+        # 日付フォーマット: YYYY/MM/DD
+        today = datetime.now().strftime("%Y/%m/%d")
+        
+        # 今日期限のタスク
+        self.tasks.append(Task('重要な会議の資料を準備する', today, None, 
+                              '経営会議用のプレゼン資料を作成し、上司にレビューを依頼する', '進行中', 'ビジネス'))
+        self.tasks.append(Task('週次レポートを提出する', today, 'weekly', 
+                              '先週の進捗状況をまとめたレポートを部門長に提出する', '完了', 'レポート作業'))
+        
+        # 明日期限のタスク
+        tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y/%m/%d")
+        self.tasks.append(Task('クライアントとの打ち合わせ', tomorrow, None, 
+                              '新規プロジェクトの提案について議論する', '未着手', 'クライアント対応'))
+        
+        # 1週間以内のタスク
+        next_week = (datetime.now() + timedelta(days=7)).strftime("%Y/%m/%d")
+        self.tasks.append(Task('月次予算の策定', next_week, 'monthly', 
+                              '来月の部門予算を確定させる', '未着手', '財務'))
+        self.tasks.append(Task('チームビルディング活動', next_week, None, 
+                              'チームの結束力を高めるためのアクティビティを計画する', '未着手', 'チーム管理'))
+        
+        # すでに過ぎた期限のタスク
+        past_date = (datetime.now() - timedelta(days=2)).strftime("%Y/%m/%d")
+        self.tasks.append(Task('バグ修正を完了する', past_date, None, 
+                              '先週のリリースで発見された重大なバグの修正', '進行中', '開発'))
+        
+        # プロジェクトリストを更新
+        for task in self.tasks:
+            if task.project and task.project not in self.projects:
+                self.projects.append(task.project)
 
     # --- フィルターメソッド ---
     def filter_today_tasks(self):
