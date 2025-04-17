@@ -1,4 +1,4 @@
-import sys, os
+import sys
 from datetime import datetime, timedelta
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QMainWindow, QVBoxLayout, QHBoxLayout,
@@ -411,7 +411,6 @@ class TaskManager(QMainWindow):
                     pass
             
             # BacklogDailyReportAppのインスタンスを作成して表示
-            from backlogdaily import BacklogDailyReportApp
             self.daily_report_app = BacklogDailyReportApp(selected_tasks)
             self.daily_report_app.show()
         except Exception as e:
@@ -425,25 +424,83 @@ class TaskManager(QMainWindow):
 
         try:
             backlog_tasks = self.backlog_service.get_tasks()
+            # 既存のBacklogタスクのissue_keyをセットで保持
+            existing_backlog_keys = {task.issue_key for task in self.tasks if task.source == 'backlog' and task.issue_key}
+            added_count = 0
+            updated_count = 0 # 更新されたタスク数をカウント（オプション）
+
             for task_data in backlog_tasks:
-                new_task = Task(
-                    title=task_data['title'],
-                    due_date=task_data['due_date'],
-                    status=task_data['status'],
-                    repeat=None,  # Backlogタスクには繰り返し設定がない
-                    description=task_data['description'],
-                    project=task_data['project'],
-                    source='backlog',
-                    issue_key=task_data['issue_key'],
-                    backlog_project_id=task_data['project_id'],
-                    source_url=task_data['url']
-                )
-                self.tasks.append(new_task)
-                if new_task.project and new_task.project not in self.projects:
-                    self.projects.append(new_task.project)
+                issue_key = task_data.get('issue_key') # 安全にキーを取得
+                if not issue_key:
+                    print(f"警告: issue_key がないBacklogタスクデータが見つかりました: {task_data.get('title')}")
+                    continue # issue_keyがないタスクはスキップ
+
+                # 既存タスクを検索 (更新のため)
+                existing_task = next((task for task in self.tasks if task.issue_key == issue_key), None)
+
+                if existing_task:
+                    # --- 既存タスクを更新 ---
+                    # ここで更新するフィールドを決定する
+                    # 例: タイトル、期限日、ステータス、説明、プロジェクトを更新
+                    needs_update = False
+                    if existing_task.title != task_data['title']:
+                        existing_task.title = task_data['title']
+                        needs_update = True
+                    if existing_task.due_date != task_data['due_date']:
+                        existing_task.due_date = task_data['due_date']
+                        needs_update = True
+                    if existing_task.status != task_data['status']:
+                        existing_task.status = task_data['status']
+                        needs_update = True
+                    if existing_task.description != task_data['description']:
+                        existing_task.description = task_data['description']
+                        needs_update = True
+                    if existing_task.project != task_data['project']:
+                        old_project = existing_task.project
+                        new_project = task_data['project']
+                        existing_task.project = new_project
+                        # プロジェクトリストの更新ロジック (編集時と同様)
+                        if new_project and new_project not in self.projects:
+                            self.projects.append(new_project)
+                        if old_project and not any(t.project == old_project for t in self.tasks if t != existing_task):
+                             try:
+                                 self.projects.remove(old_project)
+                             except ValueError: pass
+                        needs_update = True
+                    # URLも更新するなら追加
+                    if existing_task.source_url != task_data['url']:
+                         existing_task.source_url = task_data['url']
+                         needs_update = True
+
+                    if needs_update:
+                        updated_count += 1
+                    # -------------------------
+
+                elif issue_key not in existing_backlog_keys:
+                    # --- 新規タスクを追加 ---
+                    new_task = Task(
+                        title=task_data['title'],
+                        due_date=task_data['due_date'],
+                        status=task_data['status'],
+                        repeat=None,
+                        description=task_data['description'],
+                        project=task_data['project'],
+                        source='backlog',
+                        issue_key=issue_key,
+                        backlog_project_id=task_data.get('project_id'), # project_idも安全に取得
+                        source_url=task_data['url']
+                    )
+                    self.tasks.append(new_task)
+                    added_count += 1
+                    if new_task.project and new_task.project not in self.projects:
+                        self.projects.append(new_task.project)
             self.update_project_list()
             self.update_task_list()
-            QMessageBox.information(self, "Backlogタスク更新", "Backlogタスクを正常に更新しました。")
+            # 更新メッセージを改善
+            message = f"Backlogタスクの同期が完了しました。\n\n"
+            message += f"新規追加: {added_count}件\n"
+            message += f"更新: {updated_count}件"
+            QMessageBox.information(self, "Backlogタスク同期完了", message)
         except Exception as e:
             QMessageBox.critical(self, "Backlog更新エラー", f"Backlogタスクの取得に失敗しました。\n\nエラー詳細: {str(e)}")
 
