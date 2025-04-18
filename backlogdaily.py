@@ -222,25 +222,35 @@ class BacklogDailyReportApp:
         
         for task in tasks:           
             if isinstance(task, dict):
-                # Backlogタスク
+                # Backlogタスク - 期間と時間を取得
                 task_info = {
                     'title': task.get('summary', 'タイトルなし'),
                     'issue_key': task.get('issueKey', ''),
-                    'start_date': format_date(task.get('startDate', '')),
-                    'due_date': format_date(task.get('dueDate', '')),
+                    'start_date': format_date(task.get('startDate', '')), # 予定開始日
+                    'due_date': format_date(task.get('dueDate', '')),     # 予定終了日(期限日)
+                    # Backlog APIから実績期間を取得する必要があるか確認。なければNone or ''
+                    'actual_start_date': format_date(task.get('actualStartDate', '')), # 仮。API仕様による
+                    'actual_end_date': format_date(task.get('actualEndDate', '')),     # 仮。API仕様による
                     'progress': task.get('progress', '順調'),
                     'comment': task.get('comment', ''),
-                    'source': 'backlog'  
+                    'estimated_time': float(task.get('estimatedHours', 0) or 0), # 予定時間
+                    'actual_time': float(task.get('actualHours', 0) or 0),       # 実績時間
+                    'source': 'backlog'
                 }
             else:
+                # Taskオブジェクトから期間と時間を取得 (属性が存在しない場合も考慮)
                 task_info = {
                     'title': getattr(task, 'title', 'タイトルなし'),
                     'issue_key': getattr(task, 'issue_key', ''),
-                    'start_date': format_date(getattr(task, 'start_date', '')),
-                    'due_date': format_date(getattr(task, 'due_date', '')),
+                    'start_date': getattr(task, 'start_date', ''), # 予定開始日
+                    'due_date': getattr(task, 'due_date', ''),     # 予定終了日(期限日)
+                    'actual_start_date': getattr(task, 'actual_start_date', ''), # 実績開始日
+                    'actual_end_date': getattr(task, 'actual_end_date', ''),     # 実績終了日
                     'progress': getattr(task, 'progress', '順調'),
                     'comment': getattr(task, 'comment', ''),
-                    'source': getattr(task, 'source', 'local').lower() 
+                    'estimated_time': float(getattr(task, 'estimated_time', 0.0)), # 予定時間
+                    'actual_time': float(getattr(task, 'actual_time', 0.0)),       # 実績時間
+                    'source': getattr(task, 'source', 'local').lower()
                 }
             
             if task_info['source'] == 'backlog':
@@ -250,13 +260,19 @@ class BacklogDailyReportApp:
         
         if backlog_tasks:
             for i, task in enumerate(backlog_tasks, 1):
-                planned_dates = f"{task['start_date']}－  {task['due_date']}" if (task['start_date'] or task['due_date']) else "未設定"
-                actual_dates = f"{task['start_date']}－  " if task['start_date'] else "－"
-                
+                # 予定期間のフォーマット
+                planned_period = f"{task['start_date'] or '?'} ～ {task['due_date'] or '?'}"
+                # 実績期間のフォーマット
+                actual_period = f"{task['actual_start_date'] or '?'} ～ {task['actual_end_date'] or '?'}"
+                if actual_period == "? ～ ?":
+                    actual_period = "未設定" # 両方なければ未設定
+
                 report += f"    {i}.{task['issue_key']} {task['title']}\n"
                 report += f"　　　　進捗状況：{task['progress']}\n"
-                report += f"　　　　予定　　：{planned_dates}\n"
-                report += f"　　　　実績　　：{actual_dates}\n"
+                report += f"　　　　予定期間：{planned_period}\n"
+                report += f"　　　　実績期間：{actual_period}\n" # 実績期間を追加
+                report += f"　　　　予定時間：{task['estimated_time']:.1f} h\n" # 予定時間を追加
+                report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"   # 実績時間を追加
                 report += f"　　　　遅れ要因：特になし\n"
                 report += f"　　　　コメント：{task['comment']}\n\n"
         
@@ -266,16 +282,21 @@ class BacklogDailyReportApp:
         if local_tasks:
             report += "●間接業務  \n"
             for i, task in enumerate(local_tasks, 1):
-                
-                planned_dates = f"{task['start_date']}－  {task['due_date']}" if (task['start_date'] or task['due_date']) else "未設定"
-                actual_dates = f"{task['start_date']}－  " if task['start_date'] else "－"
-                
+                # 予定期間のフォーマット
+                planned_period = f"{task['start_date'] or '?'} ～ {task['due_date'] or '?'}"
+                # 実績期間のフォーマット
+                actual_period = f"{task['actual_start_date'] or '?'} ～ {task['actual_end_date'] or '?'}"
+                if actual_period == "? ～ ?":
+                    actual_period = "未設定" # 両方なければ未設定
+
                 task_text = f"{task['title']}" if not task['issue_key'] else f"{task['issue_key']} {task['title']}"
-                
+
                 report += f"    {i}.{task_text}\n"
                 report += f"　　　　進捗状況：{task['progress']}\n"
-                report += f"　　　　予定　　：{planned_dates}\n"
-                report += f"　　　　実績　　：{actual_dates}\n"
+                report += f"　　　　予定期間：{planned_period}\n"
+                report += f"　　　　実績期間：{actual_period}\n" # 実績期間を追加
+                report += f"　　　　予定時間：{task['estimated_time']:.1f} h\n" # 予定時間を追加
+                report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"   # 実績時間を追加
                 report += f"　　　　遅れ要因：特になし\n"
                 report += f"　　　　コメント：{task['comment']}\n\n"
         

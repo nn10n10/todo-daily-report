@@ -17,10 +17,18 @@ from settingDialog import BacklogSettingsDialog
 
 class Task:
     """タスクを表すクラス"""
-    def __init__(self, title, due_date, repeat=None, description='', status='未着手', project='', 
-                source='local', issue_key=None, backlog_project_id=None, source_url=None):
+    # QDoubleSpinBoxを追加 (クラス定義の外だが、EditTaskDialog内で使用するため)
+    from PyQt5.QtWidgets import QDoubleSpinBox
+
+    def __init__(self, title, due_date, repeat=None, description='', status='未着手', project='',
+                 estimated_time=0.0, actual_time=0.0, # 時間属性
+                 start_date=None, actual_start_date=None, actual_end_date=None, # 期間属性を追加
+                 source='local', issue_key=None, backlog_project_id=None, source_url=None):
         self.title = title
+        # due_date は予定期間の終了日とする
         self.due_date = due_date
+        # start_date は予定期間の開始日
+        self.start_date = start_date if start_date else due_date # 開始日がなければ終了日と同じにする
         self.repeat = repeat  # None, "daily", "weekly", "monthly"
         self.description = description
         # status: "未着手", "進行中", "完了"
@@ -30,6 +38,10 @@ class Task:
         else:
             self.status = status
         self.project = project
+        self.estimated_time = float(estimated_time) if estimated_time else 0.0 # 予定時間 (時間単位)
+        self.actual_time = float(actual_time) if actual_time else 0.0       # 実績時間 (時間単位)
+        self.actual_start_date = actual_start_date # 実績開始日
+        self.actual_end_date = actual_end_date     # 実績終了日
         self.comments = []
         self.creation_date = datetime.now().strftime("%Y/%m/%d")
         # Backlog関連の属性を追加
@@ -78,6 +90,9 @@ class Task:
 
 # --- AddTaskDialog ---
 class AddTaskDialog(QDialog):
+    # QDoubleSpinBoxを追加
+    from PyQt5.QtWidgets import QDoubleSpinBox
+
     def __init__(self, parent=None, projects=None):
         super().__init__(parent)
         self.setWindowTitle('新しいタスクを追加')
@@ -91,11 +106,21 @@ class AddTaskDialog(QDialog):
         self.title_edit = QLineEdit()
         layout.addRow('タイトル*:', self.title_edit) # 必須マーク
 
-        self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDate(QDate.currentDate())
-        self.date_edit.setDisplayFormat('yyyy/MM/dd') # 表示形式を設定
-        layout.addRow('期限日:', self.date_edit)
+        # --- 予定期間 ---
+        period_layout = QHBoxLayout()
+        self.start_date_edit = QDateEdit()
+        self.start_date_edit.setCalendarPopup(True)
+        self.start_date_edit.setDate(QDate.currentDate())
+        self.start_date_edit.setDisplayFormat('yyyy/MM/dd')
+        self.due_date_edit = QDateEdit() # 名前変更: date_edit -> due_date_edit
+        self.due_date_edit.setCalendarPopup(True)
+        self.due_date_edit.setDate(QDate.currentDate())
+        self.due_date_edit.setDisplayFormat('yyyy/MM/dd')
+        period_layout.addWidget(self.start_date_edit)
+        period_layout.addWidget(QLabel("～"))
+        period_layout.addWidget(self.due_date_edit)
+        layout.addRow('予定期間:', period_layout)
+        # ----------------
 
         # --- 状態選択を追加 ---
         self.status_combo = QComboBox()
@@ -114,6 +139,14 @@ class AddTaskDialog(QDialog):
 
         self.description_edit = QTextEdit()
         layout.addRow('説明:', self.description_edit)
+
+        # --- 予定時間を追加 ---
+        self.estimated_time_spin = self.QDoubleSpinBox() # QDoubleSpinBoxを使用
+        self.estimated_time_spin.setSuffix(" h") # 単位表示
+        self.estimated_time_spin.setDecimals(1) # 小数点以下1桁
+        self.estimated_time_spin.setSingleStep(0.5) # 0.5時間刻み
+        self.estimated_time_spin.setRange(0, 999) # 範囲設定
+        layout.addRow('予定時間:', self.estimated_time_spin)
 
         button_layout = QHBoxLayout()
         self.cancel_button = QPushButton('キャンセル')
@@ -138,11 +171,13 @@ class AddTaskDialog(QDialog):
 
         return {
             'title': self.title_edit.text(),
-            'due_date': self.date_edit.date().toString('yyyy/MM/dd'),
+            'start_date': self.start_date_edit.date().toString('yyyy/MM/dd'), # 開始日を取得
+            'due_date': self.due_date_edit.date().toString('yyyy/MM/dd'), # 終了日(期限日)を取得
             'status': self.status_combo.currentText(), # 状態を取得
             'repeat': repeat_map[self.repeat_combo.currentText()],
             'description': self.description_edit.toPlainText(),
-            'project': project
+            'project': project,
+            'estimated_time': self.estimated_time_spin.value() # 予定時間を取得
         }
 
 # --- EditTaskDialog ---
@@ -160,12 +195,27 @@ class EditTaskDialog(AddTaskDialog):
 
         self.title_edit.setText(self.task.title)
 
+        # --- 予定期間を設定 ---
         try:
-            date_parts = self.task.due_date.split('/')
-            self.date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
-        except (ValueError, IndexError):
-            print(f"警告: 不正な日付形式 '{self.task.due_date}'。今日の日付を使用します。")
-            self.date_edit.setDate(QDate.currentDate())
+            if self.task.start_date:
+                start_date_parts = self.task.start_date.split('/')
+                self.start_date_edit.setDate(QDate(int(start_date_parts[0]), int(start_date_parts[1]), int(start_date_parts[2])))
+            else:
+                self.start_date_edit.setDate(QDate.currentDate()) # なければ今日
+        except (ValueError, IndexError, AttributeError):
+             print(f"警告: 不正な開始日付形式 '{getattr(self.task, 'start_date', 'N/A')}'。今日の日付を使用します。")
+             self.start_date_edit.setDate(QDate.currentDate())
+
+        try:
+            if self.task.due_date:
+                due_date_parts = self.task.due_date.split('/')
+                self.due_date_edit.setDate(QDate(int(due_date_parts[0]), int(due_date_parts[1]), int(due_date_parts[2])))
+            else:
+                self.due_date_edit.setDate(QDate.currentDate()) # なければ今日
+        except (ValueError, IndexError, AttributeError):
+            print(f"警告: 不正な終了日付(期限日)形式 '{getattr(self.task, 'due_date', 'N/A')}'。今日の日付を使用します。")
+            self.due_date_edit.setDate(QDate.currentDate())
+        # ---------------------
 
         # --- 状態を設定 ---
         self.status_combo.setCurrentText(self.task.status)
@@ -189,6 +239,12 @@ class EditTaskDialog(AddTaskDialog):
             self.project_combo.setCurrentText('なし')
 
         self.description_edit.setPlainText(self.task.description)
+
+        # --- 予定時間を設定 ---
+        # EditTaskDialog は AddTaskDialog を継承しているので QDoubleSpinBox は使えるはず
+        # ただし、AddTaskDialog に estimated_time_spin を追加する必要がある
+        if hasattr(self, 'estimated_time_spin') and hasattr(self.task, 'estimated_time'):
+            self.estimated_time_spin.setValue(self.task.estimated_time)
 
 
 # --- TaskManager ---
@@ -312,8 +368,12 @@ class TaskManager(QMainWindow):
         self.detail_title.setWordWrap(True)
         self.detail_title.setStyleSheet("font-size: 14pt; font-weight: bold;")
         self.detail_layout.addWidget(self.detail_title)
-        self.detail_date = QLabel()
-        self.detail_layout.addWidget(self.detail_date)
+
+        # --- 予定期間表示 ---
+        self.detail_planned_period = QLabel()
+        self.detail_layout.addWidget(self.detail_planned_period)
+        # -------------------
+
         # --- 状態表示を追加 ---
         self.detail_status = QLabel()
         self.detail_layout.addWidget(self.detail_status)
@@ -321,6 +381,45 @@ class TaskManager(QMainWindow):
         self.detail_layout.addWidget(self.detail_repeat)
         self.detail_project = QLabel()
         self.detail_layout.addWidget(self.detail_project)
+
+        # --- 時間表示を追加 ---
+        time_layout = QHBoxLayout()
+        self.detail_estimated_time = QLabel()
+        self.detail_actual_time_label = QLabel("実績時間:")
+        # 実績時間入力用の QDoubleSpinBox をインポートして使用
+        from PyQt5.QtWidgets import QDoubleSpinBox
+        self.detail_actual_time_spin = QDoubleSpinBox()
+        self.detail_actual_time_spin.setSuffix(" h")
+        self.detail_actual_time_spin.setDecimals(1)
+        self.detail_actual_time_spin.setSingleStep(0.5)
+        self.detail_actual_time_spin.setRange(0, 999)
+        time_layout.addWidget(self.detail_estimated_time)
+        time_layout.addStretch()
+        time_layout.addWidget(self.detail_actual_time_label)
+        time_layout.addWidget(self.detail_actual_time_spin)
+        self.detail_layout.addLayout(time_layout)
+        # ---------------------
+
+        # --- 実績期間入力 ---
+        actual_period_group = QGroupBox("実績期間:")
+        actual_period_layout = QHBoxLayout()
+        self.actual_start_date_edit = QDateEdit()
+        self.actual_start_date_edit.setCalendarPopup(True)
+        self.actual_start_date_edit.setDisplayFormat('yyyy/MM/dd')
+        self.actual_start_date_edit.setFixedWidth(120) # 幅調整
+        self.actual_end_date_edit = QDateEdit()
+        self.actual_end_date_edit.setCalendarPopup(True)
+        self.actual_end_date_edit.setDisplayFormat('yyyy/MM/dd')
+        self.actual_end_date_edit.setFixedWidth(120) # 幅調整
+        actual_period_layout.addWidget(QLabel("開始:"))
+        actual_period_layout.addWidget(self.actual_start_date_edit)
+        actual_period_layout.addWidget(QLabel("終了:"))
+        actual_period_layout.addWidget(self.actual_end_date_edit)
+        actual_period_layout.addStretch()
+        actual_period_group.setLayout(actual_period_layout)
+        self.detail_layout.addWidget(actual_period_group)
+        # -------------------
+
         desc_group = QGroupBox("説明:")
         desc_layout = QVBoxLayout()
         self.detail_description = QLabel()
@@ -335,9 +434,10 @@ class TaskManager(QMainWindow):
         comments_layout.addWidget(self.comments_list)
         comment_input_layout = QHBoxLayout()
         self.comment_input = QLineEdit()
-        add_comment_btn = QPushButton("追加")
+        # ボタンテキストと接続先を変更
+        add_comment_btn = QPushButton("コメント追加 (実績時間/期間も保存)")
         add_comment_btn.setObjectName("add_comment_btn") # オブジェクト名を設定
-        add_comment_btn.clicked.connect(self.add_comment)
+        add_comment_btn.clicked.connect(self.add_comment_and_save_actuals) # 新しいメソッドに接続
         comment_input_layout.addWidget(self.comment_input)
         comment_input_layout.addWidget(add_comment_btn)
         comments_layout.addLayout(comment_input_layout)
@@ -677,13 +777,57 @@ class TaskManager(QMainWindow):
     def display_task_detail(self, task):
         """指定されたタスクオブジェクトの詳細を表示する"""
         self.detail_title.setText(task.title)
-        self.detail_date.setText(f"期限日: {task.due_date}")
+        self.detail_planned_period.setText(f"期限日: {task.due_date}")
         self.detail_status.setText(f"状態: {task.status}") # 状態を表示
         repeat_text = "繰り返し: " + task.repeat_text() if task.repeat else "繰り返し: なし"
         self.detail_repeat.setText(repeat_text)
         project_text = f"プロジェクト: {task.project}" if task.project else "プロジェクト: なし"
         self.detail_project.setText(project_text)
         self.detail_description.setText(task.description or "説明はありません")
+        
+        # 予定時間を表示
+        self.detail_estimated_time.setText(f"予定時間: {task.estimated_time:.1f} h")
+        
+        # 実績時間を設定
+        if hasattr(self, 'detail_actual_time_spin'):
+            self.detail_actual_time_spin.setValue(task.actual_time)
+            
+        # 実績期間の日付を設定 (予定期間のデフォルト値を使用)
+        try:
+            # 実績開始日を設定：タスクに実績開始日がある場合はそれを使用、なければ予定開始日を使用
+            if hasattr(self, 'actual_start_date_edit'):
+                if task.actual_start_date:
+                    # 既存の実績開始日があれば使用
+                    date_parts = task.actual_start_date.split('/')
+                    self.actual_start_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
+                elif task.start_date:
+                    # 実績開始日がなければ予定開始日を設定
+                    date_parts = task.start_date.split('/')
+                    self.actual_start_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
+                else:
+                    # どちらもなければ今日の日付
+                    self.actual_start_date_edit.setDate(QDate.currentDate())
+                    
+            # 実績終了日を設定：タスクに実績終了日がある場合はそれを使用、なければ予定終了日(期限日)を使用
+            if hasattr(self, 'actual_end_date_edit'):
+                if task.actual_end_date:
+                    # 既存の実績終了日があれば使用
+                    date_parts = task.actual_end_date.split('/')
+                    self.actual_end_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
+                elif task.due_date:
+                    # 実績終了日がなければ予定終了日を設定
+                    date_parts = task.due_date.split('/')
+                    self.actual_end_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
+                else:
+                    # どちらもなければ今日の日付
+                    self.actual_end_date_edit.setDate(QDate.currentDate())
+        except (ValueError, IndexError, AttributeError) as e:
+            print(f"警告: 日付の設定中にエラーが発生しました: {e}")
+            # エラーが発生した場合は今日の日付を設定
+            if hasattr(self, 'actual_start_date_edit'):
+                self.actual_start_date_edit.setDate(QDate.currentDate())
+            if hasattr(self, 'actual_end_date_edit'):
+                self.actual_end_date_edit.setDate(QDate.currentDate())
 
         if task.comments:
             self.comments_list.setPlainText("\n".join(task.comments))
@@ -702,7 +846,7 @@ class TaskManager(QMainWindow):
     def clear_detail_panel(self):
         """詳細パネルの内容をクリアし、コントロールを無効化する"""
         self.detail_title.setText("タスクを選択してください")
-        self.detail_date.setText("")
+        self.detail_planned_period.setText("")
         self.detail_status.setText("") # 状態をクリア
         self.detail_repeat.setText("")
         self.detail_project.setText("")
@@ -728,11 +872,14 @@ class TaskManager(QMainWindow):
 
             new_task = Task(
                 title=task_data['title'].strip(),
-                due_date=task_data['due_date'],
+                start_date=task_data['start_date'], # 開始日を追加
+                due_date=task_data['due_date'],     # 終了日(期限日)
                 status=task_data['status'],
                 repeat=task_data['repeat'],
                 description=task_data['description'],
-                project=task_data['project']
+                project=task_data['project'],
+                estimated_time=task_data['estimated_time'] # 予定時間を追加
+                # 実績関連は新規追加時には設定しない
             )
             self.tasks.append(new_task)
 
@@ -776,10 +923,13 @@ class TaskManager(QMainWindow):
 
             # タスクデータを更新
             task.title = task_data['title'].strip()
-            task.due_date = task_data['due_date']
+            task.start_date = task_data['start_date'] # 開始日を更新
+            task.due_date = task_data['due_date']     # 終了日(期限日)を更新
             task.status = task_data['status'] # ステータスを更新
             task.repeat = task_data['repeat']
             task.description = task_data['description']
+            task.estimated_time = task_data['estimated_time'] # 予定時間を更新
+            # 実績関連は編集ダイアログでは更新しない (詳細パネルで行う)
 
             old_project = task.project
             new_project = task_data['project']
@@ -938,12 +1088,8 @@ class TaskManager(QMainWindow):
             # UserRole のインデックスがずれる可能性があるため、安全のためにリスト全体を更新するのが最も堅牢
             # self.update_task_list() # removeRow の代わりにこちらを使う選択肢もある
 
-    def add_comment(self):
-        """詳細パネルで入力されたコメントを選択中のタスクに追加する"""
-        comment_text = self.comment_input.text().strip()
-        if not comment_text:
-            return
-
+    def add_comment_and_save_actuals(self):
+        """詳細パネルで入力されたコメント、実績時間、実績期間を選択中のタスクに保存する"""
         current_row = self.task_list.currentRow()
         if current_row < 0:
             return
@@ -953,12 +1099,40 @@ class TaskManager(QMainWindow):
 
         try:
             task = self.tasks[task_index]
-            task.add_comment(comment_text)
-            self.comment_input.clear()
-            # コメント表示を更新
-            self.comments_list.setPlainText("\n".join(task.comments))
+
+            # 実績時間を保存 (ウィジェットが存在するか確認)
+            if hasattr(self, 'detail_actual_time_spin'):
+                actual_time = self.detail_actual_time_spin.value()
+                task.actual_time = actual_time
+
+            # 実績期間を保存 (ウィジェットが存在するか確認)
+            if hasattr(self, 'actual_start_date_edit') and hasattr(self, 'actual_end_date_edit'):
+                actual_start_qdate = self.actual_start_date_edit.date()
+                actual_end_qdate = self.actual_end_date_edit.date()
+                # QDateが有効かチェックしてから文字列に変換
+                task.actual_start_date = actual_start_qdate.toString('yyyy/MM/dd') if actual_start_qdate.isValid() else None
+                task.actual_end_date = actual_end_qdate.toString('yyyy/MM/dd') if actual_end_qdate.isValid() else None
+
+            # コメントを追加 (空でも実績保存のために実行)
+            comment_text = self.comment_input.text().strip()
+            if comment_text:
+                task.add_comment(comment_text) # Taskクラスのadd_commentを呼ぶ
+                self.comment_input.clear()
+
+            # コメント表示を更新 (ウィジェットが存在するか確認)
+            if hasattr(self, 'comments_list'):
+                self.comments_list.setPlainText("\n".join(task.comments))
+
+            # 必要であれば、ここでタスクリストの表示を更新
+            # self.update_task_list()
+
+            # 保存したことをユーザーにフィードバック（任意）
+            # print(f"実績を保存しました: 時間={task.actual_time}, 開始={task.actual_start_date}, 終了={task.actual_end_date}")
+
         except IndexError:
-            print(f"エラー: コメント追加のためのインデックス {task_index} が不正です。")
+            print(f"エラー: コメント/実績保存のためのインデックス {task_index} が不正です。")
+        except AttributeError as e:
+            print(f"エラー: 必要な属性またはウィジェットが見つかりません: {e}")
 
     def add_project(self):
         """新しいプロジェクトを追加する"""
@@ -986,30 +1160,41 @@ class TaskManager(QMainWindow):
     def add_sample_tasks(self):
         """サンプルタスクを追加する (テスト用)"""
         # 日付フォーマット: YYYY/MM/DD
-        today = datetime.now().strftime("%Y/%m/%d")
-        
-        # 今日期限のタスク
-        self.tasks.append(Task('重要な会議の資料を準備する', today, None, 
-                              '経営会議用のプレゼン資料を作成し、上司にレビューを依頼する', '進行中', 'ビジネス'))
-        self.tasks.append(Task('週次レポートを提出する', today, 'weekly', 
-                              '先週の進捗状況をまとめたレポートを部門長に提出する', '完了', 'レポート作業'))
-        
+        today_dt = datetime.now()
+        today = today_dt.strftime("%Y/%m/%d")
+        yesterday = (today_dt - timedelta(days=1)).strftime("%Y/%m/%d")
+        tomorrow = (today_dt + timedelta(days=1)).strftime("%Y/%m/%d")
+        next_week_dt = today_dt + timedelta(days=7)
+        next_week = next_week_dt.strftime("%Y/%m/%d")
+        past_date_dt = today_dt - timedelta(days=2)
+        past_date = past_date_dt.strftime("%Y/%m/%d")
+        past_date_start = (past_date_dt - timedelta(days=3)).strftime("%Y/%m/%d") # 例: 過去の開始日
+
+        # 今日期限のタスク (開始日、時間、実績期間も追加)
+        self.tasks.append(Task(title='重要な会議の資料を準備する', due_date=today, start_date=yesterday, repeat=None,
+                               description='経営会議用のプレゼン資料を作成し、上司にレビューを依頼する', status='進行中', project='ビジネス',
+                               estimated_time=3.0, actual_time=1.5, actual_start_date=yesterday, actual_end_date=today))
+        self.tasks.append(Task(title='週次レポートを提出する', due_date=today, start_date=today, repeat='weekly',
+                               description='先週の進捗状況をまとめたレポートを部門長に提出する', status='完了', project='レポート作業',
+                               estimated_time=2.0, actual_time=2.5, actual_start_date=today, actual_end_date=today))
+
         # 明日期限のタスク
-        tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y/%m/%d")
-        self.tasks.append(Task('クライアントとの打ち合わせ', tomorrow, None, 
-                              '新規プロジェクトの提案について議論する', '未着手', 'クライアント対応'))
-        
+        self.tasks.append(Task(title='クライアントとの打ち合わせ', due_date=tomorrow, start_date=tomorrow, repeat=None,
+                               description='新規プロジェクトの提案について議論する', status='未着手', project='クライアント対応',
+                               estimated_time=1.5)) # 実績はまだない
+
         # 1週間以内のタスク
-        next_week = (datetime.now() + timedelta(days=7)).strftime("%Y/%m/%d")
-        self.tasks.append(Task('月次予算の策定', next_week, 'monthly', 
-                              '来月の部門予算を確定させる', '未着手', '財務'))
-        self.tasks.append(Task('チームビルディング活動', next_week, None, 
-                              'チームの結束力を高めるためのアクティビティを計画する', '未着手', 'チーム管理'))
-        
+        self.tasks.append(Task(title='月次予算の策定', due_date=next_week, start_date=today, repeat='monthly',
+                               description='来月の部門予算を確定させる', status='未着手', project='財務',
+                               estimated_time=8.0))
+        self.tasks.append(Task(title='チームビルディング活動', due_date=next_week, start_date=tomorrow, repeat=None,
+                               description='チームの結束力を高めるためのアクティビティを計画する', status='未着手', project='チーム管理',
+                               estimated_time=4.0))
+
         # すでに過ぎた期限のタスク
-        past_date = (datetime.now() - timedelta(days=2)).strftime("%Y/%m/%d")
-        self.tasks.append(Task('バグ修正を完了する', past_date, None, 
-                              '先週のリリースで発見された重大なバグの修正', '進行中', '開発'))
+        self.tasks.append(Task(title='バグ修正を完了する', due_date=past_date, start_date=past_date_start, repeat=None,
+                               description='先週のリリースで発見された重大なバグの修正', status='進行中', project='開発',
+                               estimated_time=5.0, actual_time=6.0, actual_start_date=past_date_start, actual_end_date=None)) # まだ完了していない
         
         # プロジェクトリストを更新
         for task in self.tasks:
