@@ -216,8 +216,9 @@ class BacklogDailyReportApp:
             if not date_str:
                 return ''
             try:
-                return datetime.datetime.strptime(date_str, '%Y-%m-%dT%H:%M:%SZ').strftime('%Y/%m/%d')
-            except ValueError:
+                date_part = date_str.split('T')[0]
+                return date_part.replace('-', '/')
+            except Exception: #
                 return date_str
         
         for task in tasks:           

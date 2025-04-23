@@ -1,251 +1,58 @@
-import sys
 from datetime import datetime, timedelta
+import traceback # エラー追跡用
 from PyQt5.QtWidgets import (
-    QApplication, QWidget, QMainWindow, QVBoxLayout, QHBoxLayout,
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QTableWidget, QTextEdit, QPushButton, QLabel, QTableWidgetItem,
-    QCalendarWidget, QSplitter, QDialog, QLineEdit, QFormLayout,
-    QDateEdit, QComboBox, QCheckBox, QMessageBox, QInputDialog,
-    QGroupBox, QScrollArea, QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem
+    QCalendarWidget, QSplitter, QDialog, QLineEdit, QDateEdit, QCheckBox, QMessageBox, QInputDialog,
+    QGroupBox, QScrollArea, QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem,
+    QDoubleSpinBox # QDoubleSpinBox をインポート
 )
 from PyQt5.QtCore import Qt, QDate
-from PyQt5.QtGui import  QColor
-# 日報生成ツールのインポートを追加
+from PyQt5.QtGui import QColor
+
+# ローカルモジュールのインポート
+from task_model import Task
+from task_dialogs import AddTaskDialog, EditTaskDialog
 from backlogdaily import BacklogDailyReportApp
-# BacklogServiceのインポートを追加
 from backlogServer import BacklogService
 from settingDialog import BacklogSettingsDialog
 
-class Task:
-    """タスクを表すクラス"""
-    # QDoubleSpinBoxを追加 (クラス定義の外だが、EditTaskDialog内で使用するため)
-    from PyQt5.QtWidgets import QDoubleSpinBox
+# --- Helper function for date formatting ---
+def format_backlog_date(date_str):
+    """Backlogの日付文字列 (YYYY/MM/DDTHH:MM:SSZ, YYYY-MM-DDTHH:MM:SSZ, or YYYY-MM-DD) を YYYY/MM/DD にフォーマットする"""
+    if not date_str:
+        return ""
+    parsed = False
+    # 1. Try parsing YYYY/MM/DDTHH:MM:SSZ format
+    try:
+        dt = datetime.strptime(date_str, '%Y/%m/%dT%H:%M:%SZ')
+        parsed = True
+    except ValueError:
+        pass # Try next format
 
-    def __init__(self, title, due_date, repeat=None, description='', status='未着手', project='',
-                 estimated_time=0.0, actual_time=0.0, # 時間属性
-                 start_date=None, actual_start_date=None, actual_end_date=None, # 期間属性を追加
-                 source='local', issue_key=None, backlog_project_id=None, source_url=None):
-        self.title = title
-        # due_date は予定期間の終了日とする
-        self.due_date = due_date
-        # start_date は予定期間の開始日
-        self.start_date = start_date if start_date else due_date # 開始日がなければ終了日と同じにする
-        self.repeat = repeat  # None, "daily", "weekly", "monthly"
-        self.description = description
-        # status: "未着手", "進行中", "完了"
-        if status not in ["未着手", "進行中", "完了"]:
-            print(f"警告: 不正なステータス '{status}' が指定されました。'未着手' に設定します。")
-            self.status = "未着手"
-        else:
-            self.status = status
-        self.project = project
-        self.estimated_time = float(estimated_time) if estimated_time else 0.0 # 予定時間 (時間単位)
-        self.actual_time = float(actual_time) if actual_time else 0.0       # 実績時間 (時間単位)
-        self.actual_start_date = actual_start_date # 実績開始日
-        self.actual_end_date = actual_end_date     # 実績終了日
-        self.comments = []
-        self.creation_date = datetime.now().strftime("%Y/%m/%d")
-        # Backlog関連の属性を追加
-        self.source = source          # 'local' または 'backlog'
-        self.issue_key = issue_key    # Backlogのissue key (BLG-123 など)
-        self.backlog_project_id = backlog_project_id  # BacklogのプロジェクトID
-        self.source_url = source_url  # Backlogのタスクへの直接リンクURL
-
-    @property
-    def completed(self):
-        """完了状態を返すプロパティ"""
-        return self.status == '完了'
-
-    @completed.setter
-    def completed(self, value):
-        """完了状態を設定するセッター (True/False)"""
-        if value:
-            self.status = '完了'
-        elif self.status == '完了': # 完了から未完了に戻す場合
-            # ここでは単純に「未着手」に戻すが、元の状態を記憶するなどの改善も可能
-            self.status = '未着手'
-        # else: 既に未着手 or 進行中の場合は False を設定しても変えない
-
-    def add_comment(self, comment):
-        timestamp = datetime.now().strftime("%Y/%m/%d %H:%M")
-        self.comments.append(f"{timestamp}: {comment}")
-
-    def repeat_text(self):
-        """繰り返し設定の日本語テキストを返す"""
-        if self.repeat == "daily":
-            return "毎日"
-        elif self.repeat == "weekly":
-            return "毎週"
-        elif self.repeat == "monthly":
-            return "毎月"
-        else:
-            return ""
-
-    def repeat_display_text(self):
-        """繰り返し列に表示するテキスト（アイコン付き）"""
-        text = self.repeat_text()
-        if text:
-            return f"🔄 {text}" # 画像に合わせてアイコンを追加
-        else:
-            return "-" # 画像に合わせてハイフン
-
-# --- AddTaskDialog ---
-class AddTaskDialog(QDialog):
-    # QDoubleSpinBoxを追加
-    from PyQt5.QtWidgets import QDoubleSpinBox
-
-    def __init__(self, parent=None, projects=None):
-        super().__init__(parent)
-        self.setWindowTitle('新しいタスクを追加')
-        self.setMinimumWidth(400)
-        self.projects = projects or []
-        self.setup_ui()
-
-    def setup_ui(self):
-        layout = QFormLayout(self)
-
-        self.title_edit = QLineEdit()
-        layout.addRow('タイトル*:', self.title_edit) # 必須マーク
-
-        # --- 予定期間 ---
-        period_layout = QHBoxLayout()
-        self.start_date_edit = QDateEdit()
-        self.start_date_edit.setCalendarPopup(True)
-        self.start_date_edit.setDate(QDate.currentDate())
-        self.start_date_edit.setDisplayFormat('yyyy/MM/dd')
-        self.due_date_edit = QDateEdit() # 名前変更: date_edit -> due_date_edit
-        self.due_date_edit.setCalendarPopup(True)
-        self.due_date_edit.setDate(QDate.currentDate())
-        self.due_date_edit.setDisplayFormat('yyyy/MM/dd')
-        period_layout.addWidget(self.start_date_edit)
-        period_layout.addWidget(QLabel("～"))
-        period_layout.addWidget(self.due_date_edit)
-        layout.addRow('予定期間:', period_layout)
-        # ----------------
-
-        # --- 状態選択を追加 ---
-        self.status_combo = QComboBox()
-        self.status_combo.addItems(['未着手', '進行中', '完了'])
-        layout.addRow('状態:', self.status_combo)
-
-        self.repeat_combo = QComboBox()
-        self.repeat_combo.addItems(['なし', '毎日', '毎週', '毎月'])
-        layout.addRow('繰り返し:', self.repeat_combo)
-
-        self.project_combo = QComboBox()
-        self.project_combo.addItem('なし')
-        self.project_combo.addItems(self.projects)
-        self.project_combo.setEditable(True)
-        layout.addRow('プロジェクト:', self.project_combo)
-
-        self.description_edit = QTextEdit()
-        layout.addRow('説明:', self.description_edit)
-
-        # --- 予定時間を追加 ---
-        self.estimated_time_spin = self.QDoubleSpinBox() # QDoubleSpinBoxを使用
-        self.estimated_time_spin.setSuffix(" h") # 単位表示
-        self.estimated_time_spin.setDecimals(1) # 小数点以下1桁
-        self.estimated_time_spin.setSingleStep(0.5) # 0.5時間刻み
-        self.estimated_time_spin.setRange(0, 999) # 範囲設定
-        layout.addRow('予定時間:', self.estimated_time_spin)
-
-        button_layout = QHBoxLayout()
-        self.cancel_button = QPushButton('キャンセル')
-        self.cancel_button.clicked.connect(self.reject)
-        self.add_button = QPushButton('追加')
-        self.add_button.clicked.connect(self.accept)
-        button_layout.addWidget(self.cancel_button)
-        button_layout.addWidget(self.add_button)
-        layout.addRow('', button_layout)
-
-    def get_task_data(self):
-        repeat_map = {
-            'なし': None,
-            '毎日': 'daily',
-            '毎週': 'weekly',
-            '毎月': 'monthly'
-        }
-
-        project = self.project_combo.currentText()
-        if project == 'なし':
-            project = ''
-
-        return {
-            'title': self.title_edit.text(),
-            'start_date': self.start_date_edit.date().toString('yyyy/MM/dd'), # 開始日を取得
-            'due_date': self.due_date_edit.date().toString('yyyy/MM/dd'), # 終了日(期限日)を取得
-            'status': self.status_combo.currentText(), # 状態を取得
-            'repeat': repeat_map[self.repeat_combo.currentText()],
-            'description': self.description_edit.toPlainText(),
-            'project': project,
-            'estimated_time': self.estimated_time_spin.value() # 予定時間を取得
-        }
-
-# --- EditTaskDialog ---
-class EditTaskDialog(AddTaskDialog):
-    def __init__(self, parent=None, projects=None, task=None):
-        super().__init__(parent, projects)
-        self.setWindowTitle('タスクを編集')
-        self.task = task
-        self.fill_task_data()
-        self.add_button.setText('更新') # ボタンテキスト変更
-
-    def fill_task_data(self):
-        if not self.task:
-            return
-
-        self.title_edit.setText(self.task.title)
-
-        # --- 予定期間を設定 ---
+    # 2. Try parsing ISO 8601 format (YYYY-MM-DDTHH:MM:SSZ) if not parsed yet
+    if not parsed:
         try:
-            if self.task.start_date:
-                start_date_parts = self.task.start_date.split('/')
-                self.start_date_edit.setDate(QDate(int(start_date_parts[0]), int(start_date_parts[1]), int(start_date_parts[2])))
-            else:
-                self.start_date_edit.setDate(QDate.currentDate()) # なければ今日
-        except (ValueError, IndexError, AttributeError):
-             print(f"警告: 不正な開始日付形式 '{getattr(self.task, 'start_date', 'N/A')}'。今日の日付を使用します。")
-             self.start_date_edit.setDate(QDate.currentDate())
+            dt = datetime.strptime(date_str, '%Y-%m-%dT%H:%M:%SZ')
+            parsed = True
+        except ValueError:
+            pass # Try next format
 
+    # 3. Try parsing YYYY-MM-DD format if not parsed yet
+    if not parsed:
         try:
-            if self.task.due_date:
-                due_date_parts = self.task.due_date.split('/')
-                self.due_date_edit.setDate(QDate(int(due_date_parts[0]), int(due_date_parts[1]), int(due_date_parts[2])))
-            else:
-                self.due_date_edit.setDate(QDate.currentDate()) # なければ今日
-        except (ValueError, IndexError, AttributeError):
-            print(f"警告: 不正な終了日付(期限日)形式 '{getattr(self.task, 'due_date', 'N/A')}'。今日の日付を使用します。")
-            self.due_date_edit.setDate(QDate.currentDate())
-        # ---------------------
+            dt = datetime.strptime(date_str, '%Y-%m-%d')
+            parsed = True
+        except ValueError:
+            pass # Parsing failed for all known formats
 
-        # --- 状態を設定 ---
-        self.status_combo.setCurrentText(self.task.status)
-
-        repeat_map_inv = {
-            None: 'なし',
-            'daily': '毎日',
-            'weekly': '毎週',
-            'monthly': '毎月'
-        }
-        self.repeat_combo.setCurrentText(repeat_map_inv.get(self.task.repeat, 'なし'))
-
-        if self.task.project:
-            # プロジェクトがリストに存在するか確認
-            project_items = [self.project_combo.itemText(i) for i in range(self.project_combo.count())]
-            if self.task.project not in project_items:
-                # 存在しない場合は追加 (編集時に新しいプロジェクトが作成された場合など)
-                self.project_combo.addItem(self.task.project)
-            self.project_combo.setCurrentText(self.task.project)
-        else:
-            self.project_combo.setCurrentText('なし')
-
-        self.description_edit.setPlainText(self.task.description)
-
-        # --- 予定時間を設定 ---
-        # EditTaskDialog は AddTaskDialog を継承しているので QDoubleSpinBox は使えるはず
-        # ただし、AddTaskDialog に estimated_time_spin を追加する必要がある
-        if hasattr(self, 'estimated_time_spin') and hasattr(self.task, 'estimated_time'):
-            self.estimated_time_spin.setValue(self.task.estimated_time)
-
+    # If parsed successfully, format and return
+    if parsed:
+        return dt.strftime('%Y/%m/%d')  # Changed from '%y/%m/%d' to '%Y/%m/%d' to ensure 4-digit year
+    else:
+        # If parsing failed for all formats, print warning and return original
+        print(f"警告: 認識できない日付形式です: {date_str}。元の値を保持します。")
+        return date_str
 
 # --- TaskManager ---
 class TaskManager(QMainWindow):
@@ -258,7 +65,7 @@ class TaskManager(QMainWindow):
         self.projects = []
         # QTableWidget のセルウィジェットの変更シグナル接続を管理するための辞書
         self._checkbox_connections = {}
-        
+
         # BacklogServiceの初期化
         try:
             self.backlog_service = BacklogService()
@@ -272,7 +79,7 @@ class TaskManager(QMainWindow):
 
         self.setup_ui()
         self.update_task_list()
-        
+
     def setup_ui(self):
         main_widget = QWidget()
         main_layout = QHBoxLayout()
@@ -293,17 +100,17 @@ class TaskManager(QMainWindow):
             button.clicked.connect(func)
             nav_layout.addWidget(button)
             self.nav_buttons[label] = button
-            
+
         # Backlog関連のボタンを追加
         nav_layout.addWidget(QLabel('🔄 Backlog 連携'))
         refresh_backlog_btn = QPushButton('Backlogタスク更新')
         refresh_backlog_btn.clicked.connect(self.fetch_backlog_tasks)
         nav_layout.addWidget(refresh_backlog_btn)
-        
+
         backlog_settings_btn = QPushButton('Backlog設定')
         backlog_settings_btn.clicked.connect(self.open_backlog_settings)
         nav_layout.addWidget(backlog_settings_btn)
-        
+
         nav_layout.addWidget(QLabel('📂 プロジェクト'))
         self.project_list = QListWidget() # QListWidgetのまま
         self.project_list.itemClicked.connect(self.filter_by_project)
@@ -312,13 +119,13 @@ class TaskManager(QMainWindow):
         add_project_btn = QPushButton('➕ プロジェクト追加')
         add_project_btn.clicked.connect(self.add_project)
         nav_layout.addWidget(add_project_btn)
-        
+
         # 日報生成ボタンを追加
         daily_report_btn = QPushButton('📝 日報生成')
         daily_report_btn.clicked.connect(self.open_daily_report)
         daily_report_btn.setStyleSheet("background-color: #f0f0f0; font-weight: bold;")
         nav_layout.addWidget(daily_report_btn)
-        
+
         nav_layout.addStretch()
         nav_widget = QWidget()
         nav_widget.setLayout(nav_layout)
@@ -387,7 +194,6 @@ class TaskManager(QMainWindow):
         self.detail_estimated_time = QLabel()
         self.detail_actual_time_label = QLabel("実績時間:")
         # 実績時間入力用の QDoubleSpinBox をインポートして使用
-        from PyQt5.QtWidgets import QDoubleSpinBox
         self.detail_actual_time_spin = QDoubleSpinBox()
         self.detail_actual_time_spin.setSuffix(" h")
         self.detail_actual_time_spin.setDecimals(1)
@@ -475,31 +281,35 @@ class TaskManager(QMainWindow):
         main_widget.setLayout(main_layout)
         self.setCentralWidget(main_widget)
         self.clear_detail_panel()
-        
+
     # 日報生成ツールを開く関数を更新
     def open_daily_report(self):
         """日報生成ツールを開く"""
         try:
             # 選択されたタスクを取得
             selected_tasks = []
-            for row in range(self.task_list.rowCount()):
-                # 選択状態の行を確認
-                if self.task_list.item(row, 0) and self.task_list.item(row, 0).isSelected():
+            selected_rows = self.task_list.selectionModel().selectedRows()
+
+            if selected_rows:
+                for index in selected_rows:
+                    row = index.row()
                     # タスクのインデックスを取得
-                    task_index = self.task_list.item(row, 1).data(Qt.UserRole)
-                    if 0 <= task_index < len(self.tasks):
-                        selected_tasks.append(self.tasks[task_index])
-            
+                    task_index_item = self.task_list.item(row, 1)
+                    if task_index_item:
+                        task_index = task_index_item.data(Qt.UserRole)
+                        if 0 <= task_index < len(self.tasks):
+                            selected_tasks.append(self.tasks[task_index])
+
             # 選択されたタスクがなければ確認
             if not selected_tasks:
                 reply = QMessageBox.question(
-                    self, 
+                    self,
                     "タスク選択",
                     "タスクが選択されていません。現在表示されているすべてのタスクを使用しますか？",
                     QMessageBox.Yes | QMessageBox.No,
                     QMessageBox.No
                 )
-                
+
                 if reply == QMessageBox.Yes:
                     # 現在表示されているすべてのタスクを使用
                     for row in range(self.task_list.rowCount()):
@@ -509,7 +319,7 @@ class TaskManager(QMainWindow):
                 else:
                     # 空のリストでダイアログを開く
                     pass
-            
+
             # BacklogDailyReportAppのインスタンスを作成して表示
             self.daily_report_app = BacklogDailyReportApp(selected_tasks)
             self.daily_report_app.show()
@@ -538,17 +348,21 @@ class TaskManager(QMainWindow):
                 # 既存タスクを検索 (更新のため)
                 existing_task = next((task for task in self.tasks if task.issue_key == issue_key), None)
 
+                # --- 日付フォーマット ---
+                formatted_due_date = format_backlog_date(task_data.get('due_date'))
+                # ---------------------
+
                 if existing_task:
                     # --- 既存タスクを更新 ---
-                    # ここで更新するフィールドを決定する
-                    # 例: タイトル、期限日、ステータス、説明、プロジェクトを更新
                     needs_update = False
                     if existing_task.title != task_data['title']:
                         existing_task.title = task_data['title']
                         needs_update = True
-                    if existing_task.due_date != task_data['due_date']:
-                        existing_task.due_date = task_data['due_date']
+                    # --- 期限日の比較と更新 ---
+                    if existing_task.due_date != formatted_due_date: # Use formatted date for comparison and update
+                        existing_task.due_date = formatted_due_date
                         needs_update = True
+                    # -------------------------
                     if existing_task.status != task_data['status']:
                         existing_task.status = task_data['status']
                         needs_update = True
@@ -580,7 +394,7 @@ class TaskManager(QMainWindow):
                     # --- 新規タスクを追加 ---
                     new_task = Task(
                         title=task_data['title'],
-                        due_date=task_data['due_date'],
+                        due_date=formatted_due_date, # Use formatted date
                         status=task_data['status'],
                         repeat=None,
                         description=task_data['description'],
@@ -602,7 +416,10 @@ class TaskManager(QMainWindow):
             message += f"更新: {updated_count}件"
             QMessageBox.information(self, "Backlogタスク同期完了", message)
         except Exception as e:
-            QMessageBox.critical(self, "Backlog更新エラー", f"Backlogタスクの取得に失敗しました。\n\nエラー詳細: {str(e)}")
+            # エラーの詳細を出力
+            print("Backlogタスクの取得または処理中にエラーが発生しました:")
+            traceback.print_exc() # スタックトレースを出力
+            QMessageBox.critical(self, "Backlog更新エラー", f"Backlogタスクの取得または処理に失敗しました。\n\nエラー詳細: {str(e)}")
 
     def open_backlog_settings(self):
         """Backlog設定ダイアログを開く"""
@@ -784,14 +601,14 @@ class TaskManager(QMainWindow):
         project_text = f"プロジェクト: {task.project}" if task.project else "プロジェクト: なし"
         self.detail_project.setText(project_text)
         self.detail_description.setText(task.description or "説明はありません")
-        
+
         # 予定時間を表示
         self.detail_estimated_time.setText(f"予定時間: {task.estimated_time:.1f} h")
-        
+
         # 実績時間を設定
         if hasattr(self, 'detail_actual_time_spin'):
             self.detail_actual_time_spin.setValue(task.actual_time)
-            
+
         # 実績期間の日付を設定 (予定期間のデフォルト値を使用)
         try:
             # 実績開始日を設定：タスクに実績開始日がある場合はそれを使用、なければ予定開始日を使用
@@ -807,7 +624,7 @@ class TaskManager(QMainWindow):
                 else:
                     # どちらもなければ今日の日付
                     self.actual_start_date_edit.setDate(QDate.currentDate())
-                    
+
             # 実績終了日を設定：タスクに実績終了日がある場合はそれを使用、なければ予定終了日(期限日)を使用
             if hasattr(self, 'actual_end_date_edit'):
                 if task.actual_end_date:
@@ -1195,7 +1012,7 @@ class TaskManager(QMainWindow):
         self.tasks.append(Task(title='バグ修正を完了する', due_date=past_date, start_date=past_date_start, repeat=None,
                                description='先週のリリースで発見された重大なバグの修正', status='進行中', project='開発',
                                estimated_time=5.0, actual_time=6.0, actual_start_date=past_date_start, actual_end_date=None)) # まだ完了していない
-        
+
         # プロジェクトリストを更新
         for task in self.tasks:
             if task.project and task.project not in self.projects:
@@ -1277,12 +1094,3 @@ class TaskManager(QMainWindow):
         close_button.clicked.connect(calendar_dialog.accept)
         layout.addWidget(close_button)
         calendar_dialog.exec_()
-
-
-if __name__ == '__main__':
-    app = QApplication(sys.argv)
-    # アプリケーションのスタイルを設定 (オプション)
-    # app.setStyle('Fusion')
-    window = TaskManager()
-    window.show()
-    sys.exit(app.exec_())

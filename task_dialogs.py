@@ -1,0 +1,162 @@
+from PyQt5.QtWidgets import (
+    QDialog, QLineEdit, QFormLayout, QDateEdit, QComboBox, QTextEdit,
+    QPushButton, QHBoxLayout, QLabel, QDoubleSpinBox
+)
+from PyQt5.QtCore import QDate
+
+# --- AddTaskDialog ---
+class AddTaskDialog(QDialog):
+    def __init__(self, parent=None, projects=None):
+        super().__init__(parent)
+        self.setWindowTitle('新しいタスクを追加')
+        self.setMinimumWidth(400)
+        self.projects = projects or []
+        self.setup_ui()
+
+    def setup_ui(self):
+        layout = QFormLayout(self)
+
+        self.title_edit = QLineEdit()
+        layout.addRow('タイトル*:', self.title_edit) # 必須マーク
+
+        # --- 予定期間 ---
+        period_layout = QHBoxLayout()
+        self.start_date_edit = QDateEdit()
+        self.start_date_edit.setCalendarPopup(True)
+        self.start_date_edit.setDate(QDate.currentDate())
+        self.start_date_edit.setDisplayFormat('yyyy/MM/dd')
+        self.due_date_edit = QDateEdit() # 名前変更: date_edit -> due_date_edit
+        self.due_date_edit.setCalendarPopup(True)
+        self.due_date_edit.setDate(QDate.currentDate())
+        self.due_date_edit.setDisplayFormat('yyyy/MM/dd')
+        period_layout.addWidget(self.start_date_edit)
+        period_layout.addWidget(QLabel("～"))
+        period_layout.addWidget(self.due_date_edit)
+        layout.addRow('予定期間:', period_layout)
+        # ----------------
+
+        # --- 状態選択を追加 ---
+        self.status_combo = QComboBox()
+        self.status_combo.addItems(['未着手', '進行中', '完了'])
+        layout.addRow('状態:', self.status_combo)
+
+        self.repeat_combo = QComboBox()
+        self.repeat_combo.addItems(['なし', '毎日', '毎週', '毎月'])
+        layout.addRow('繰り返し:', self.repeat_combo)
+
+        self.project_combo = QComboBox()
+        self.project_combo.addItem('なし')
+        self.project_combo.addItems(self.projects)
+        self.project_combo.setEditable(True)
+        layout.addRow('プロジェクト:', self.project_combo)
+
+        self.description_edit = QTextEdit()
+        layout.addRow('説明:', self.description_edit)
+
+        # --- 予定時間を追加 ---
+        self.estimated_time_spin = QDoubleSpinBox() # QDoubleSpinBoxを使用
+        self.estimated_time_spin.setSuffix(" h") # 単位表示
+        self.estimated_time_spin.setDecimals(1) # 小数点以下1桁
+        self.estimated_time_spin.setSingleStep(0.5) # 0.5時間刻み
+        self.estimated_time_spin.setRange(0, 999) # 範囲設定
+        layout.addRow('予定時間:', self.estimated_time_spin)
+
+        button_layout = QHBoxLayout()
+        self.cancel_button = QPushButton('キャンセル')
+        self.cancel_button.clicked.connect(self.reject)
+        self.add_button = QPushButton('追加')
+        self.add_button.clicked.connect(self.accept)
+        button_layout.addWidget(self.cancel_button)
+        button_layout.addWidget(self.add_button)
+        layout.addRow('', button_layout)
+
+    def get_task_data(self):
+        repeat_map = {
+            'なし': None,
+            '毎日': 'daily',
+            '毎週': 'weekly',
+            '毎月': 'monthly'
+        }
+
+        project = self.project_combo.currentText()
+        if project == 'なし':
+            project = ''
+
+        return {
+            'title': self.title_edit.text(),
+            'start_date': self.start_date_edit.date().toString('yyyy/MM/dd'), # 開始日を取得
+            'due_date': self.due_date_edit.date().toString('yyyy/MM/dd'), # 終了日(期限日)を取得
+            'status': self.status_combo.currentText(), # 状態を取得
+            'repeat': repeat_map[self.repeat_combo.currentText()],
+            'description': self.description_edit.toPlainText(),
+            'project': project,
+            'estimated_time': self.estimated_time_spin.value() # 予定時間を取得
+        }
+
+# --- EditTaskDialog ---
+class EditTaskDialog(AddTaskDialog):
+    def __init__(self, parent=None, projects=None, task=None):
+        super().__init__(parent, projects)
+        self.setWindowTitle('タスクを編集')
+        self.task = task
+        self.fill_task_data()
+        self.add_button.setText('更新') # ボタンテキスト変更
+
+    def fill_task_data(self):
+        if not self.task:
+            return
+
+        self.title_edit.setText(self.task.title)
+
+        # --- 予定期間を設定 ---
+        try:
+            if self.task.start_date:
+                start_part = self.task.start_date.split('T')[0] # 'YYYY/MM/DDTHH:mm:ssZ' から 'YYYY/MM/DD' を取得
+                start_date_parts = start_part.split('/')
+                self.start_date_edit.setDate(QDate(int(start_date_parts[0]), int(start_date_parts[1]), int(start_date_parts[2])))
+            else:
+                self.start_date_edit.setDate(QDate.currentDate()) # なければ今日
+        except (ValueError, IndexError, AttributeError):
+             print(f"警告: 不正な開始日付形式 '{getattr(self.task, 'start_date', 'N/A')}'。今日の日付を使用します。")
+             self.start_date_edit.setDate(QDate.currentDate())
+
+        try:
+            if self.task.due_date:
+                date_part = self.task.due_date.split('T')[0] # 'YYYY/MM/DDTHH:mm:ssZ' から 'YYYY/MM/DD' を取得
+                due_date_parts = date_part.split('/')
+                self.due_date_edit.setDate(QDate(int(due_date_parts[0]), int(due_date_parts[1]), int(due_date_parts[2])))
+            else:
+                self.due_date_edit.setDate(QDate.currentDate()) # なければ今日
+        except (ValueError, IndexError, AttributeError):
+            print(f"警告: 不正な終了日付(期限日)形式 '{getattr(self.task, 'due_date', 'N/A')}'。今日の日付を使用します。")
+            self.due_date_edit.setDate(QDate.currentDate())
+        # ---------------------
+
+        # --- 状態を設定 ---
+        self.status_combo.setCurrentText(self.task.status)
+
+        repeat_map_inv = {
+            None: 'なし',
+            'daily': '毎日',
+            'weekly': '毎週',
+            'monthly': '毎月'
+        }
+        self.repeat_combo.setCurrentText(repeat_map_inv.get(self.task.repeat, 'なし'))
+
+        if self.task.project:
+            # プロジェクトがリストに存在するか確認
+            project_items = [self.project_combo.itemText(i) for i in range(self.project_combo.count())]
+            if self.task.project not in project_items:
+                # 存在しない場合は追加 (編集時に新しいプロジェクトが作成された場合など)
+                self.project_combo.addItem(self.task.project)
+            self.project_combo.setCurrentText(self.task.project)
+        else:
+            self.project_combo.setCurrentText('なし')
+
+        self.description_edit.setPlainText(self.task.description)
+
+        # --- 予定時間を設定 ---
+        # EditTaskDialog は AddTaskDialog を継承しているので QDoubleSpinBox は使えるはず
+        # ただし、AddTaskDialog に estimated_time_spin を追加する必要がある
+        if hasattr(self, 'estimated_time_spin') and hasattr(self.task, 'estimated_time'):
+            self.estimated_time_spin.setValue(self.task.estimated_time)
