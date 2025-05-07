@@ -2,7 +2,7 @@ import os
 from PyQt5.QtWidgets import (QVBoxLayout, 
                             QHBoxLayout, QPushButton, QMessageBox, QDialog, QFormLayout, QLineEdit)
 
-from backlogServer import BacklogService
+from services.backlog_service import BacklogService
 
 # --- BacklogSettingsDialog ---
 class BacklogSettingsDialog(QDialog):
@@ -139,7 +139,6 @@ BACKLOG_CREDENTIALS = [
             }
             
             # 新しいBacklogServiceインスタンスを作成して接続テスト
-            from backlogServer import BacklogService
             service = BacklogService()
             service.project = temp_project
             service.base_url = base_url

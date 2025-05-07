@@ -6,7 +6,7 @@ from PyQt5.QtCore import QDate
 
 # --- AddTaskDialog ---
 class AddTaskDialog(QDialog):
-    def __init__(self, parent=None, projects=None):
+    def __init__(self, projects=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('新しいタスクを追加')
         self.setMinimumWidth(400)
@@ -95,8 +95,8 @@ class AddTaskDialog(QDialog):
 
 # --- EditTaskDialog ---
 class EditTaskDialog(AddTaskDialog):
-    def __init__(self, parent=None, projects=None, task=None):
-        super().__init__(parent, projects)
+    def __init__(self, task=None, projects=None, parent=None):
+        super().__init__(projects=projects, parent=parent)
         self.setWindowTitle('タスクを編集')
         self.task = task
         self.fill_task_data()

@@ -32,7 +32,7 @@ logger.addHandler(stream_handler)
 # 設定読み込み
 try:
     # setting.pyモジュールをインポート
-    spec = importlib.util.spec_from_file_location("setting", "./settings.py")
+    spec = importlib.util.spec_from_file_location("setting", "./config/settings.py")
     setting = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(setting)
     

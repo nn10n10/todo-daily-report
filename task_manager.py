@@ -1,21 +1,23 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 import traceback # エラー追跡用
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QTableWidget, QTextEdit, QPushButton, QLabel, QTableWidgetItem,
-    QCalendarWidget, QSplitter, QDialog, QLineEdit, QDateEdit, QCheckBox, QMessageBox, QInputDialog,
+    QSplitter, QDialog, QLineEdit, QDateEdit, QCheckBox, QMessageBox, QInputDialog,
     QGroupBox, QScrollArea, QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem,
-    QDoubleSpinBox # QDoubleSpinBox をインポート
+    QDoubleSpinBox, QMenu, QAction # QMenu, QAction を追加
 )
 from PyQt5.QtCore import Qt, QDate
 from PyQt5.QtGui import QColor
 
 # ローカルモジュールのインポート
-from task_model import Task
-from task_dialogs import AddTaskDialog, EditTaskDialog
+from models.task_model import Task
+from ui.dialogs.task_dialogs import AddTaskDialog, EditTaskDialog
 from backlogdaily import BacklogDailyReportApp
-from backlogServer import BacklogService
-from settingDialog import BacklogSettingsDialog
+from services.backlog_service import BacklogService
+from ui.dialogs.setting_dialog import BacklogSettingsDialog
+# --- データベースマネージャーのインポート ---
+import database.database_manager as db_manager
 
 # --- Helper function for date formatting ---
 def format_backlog_date(date_str):
@@ -23,6 +25,7 @@ def format_backlog_date(date_str):
     if not date_str:
         return ""
     parsed = False
+    dt = None # dt を初期化
     # 1. Try parsing YYYY/MM/DDTHH:MM:SSZ format
     try:
         dt = datetime.strptime(date_str, '%Y/%m/%dT%H:%M:%SZ')
@@ -47,12 +50,12 @@ def format_backlog_date(date_str):
             pass # Parsing failed for all known formats
 
     # If parsed successfully, format and return
-    if parsed:
-        return dt.strftime('%Y/%m/%d')  # Changed from '%y/%m/%d' to '%Y/%m/%d' to ensure 4-digit year
+    if parsed and dt:
+        return dt.strftime('%Y-%m-%d')
     else:
         # If parsing failed for all formats, print warning and return original
         print(f"警告: 認識できない日付形式です: {date_str}。元の値を保持します。")
-        return date_str
+        return date_str # または None を返すなど、エラー処理方針による
 
 # --- TaskManager ---
 class TaskManager(QMainWindow):
@@ -60,9 +63,9 @@ class TaskManager(QMainWindow):
         super().__init__()
         self.setWindowTitle('タスク管理ツール')
         self.setGeometry(100, 100, 1200, 700)
-        self.tasks = []
+        # self.tasks = [] # DBからロードするのでコメントアウト
         self.current_filter = 'すべてのタスク'
-        self.projects = []
+        # self.projects = [] # load_tasks_from_db で初期化するのでコメントアウト
         # QTableWidget のセルウィジェットの変更シグナル接続を管理するための辞書
         self._checkbox_connections = {}
 
@@ -74,11 +77,13 @@ class TaskManager(QMainWindow):
             self.backlog_connected = False
             print(f"Backlog接続エラー: {str(e)}")
 
-        # サンプルデータ (画像に合わせて更新)
-        self.add_sample_tasks()
+        # --- データベース初期化 ---
+        db_manager.init_db()
+        # --- タスクをDBからロード ---
+        self.load_tasks_from_db() # tasks と projects をロード
 
         self.setup_ui()
-        self.update_task_list()
+        self.update_task_list() # UIにロードしたタスクを表示
 
     def setup_ui(self):
         main_widget = QWidget()
@@ -93,7 +98,6 @@ class TaskManager(QMainWindow):
             'すべてのタスク': self.filter_all_tasks,
             '未完了タスク': self.filter_incomplete_tasks, # 未完了フィルタを追加
             '完了したタスク': self.filter_completed_tasks,
-            'カレンダー': self.show_calendar_view
         }
         for label, func in nav_items.items():
             button = QPushButton(label)
@@ -113,9 +117,11 @@ class TaskManager(QMainWindow):
 
         nav_layout.addWidget(QLabel('📂 プロジェクト'))
         self.project_list = QListWidget() # QListWidgetのまま
+        self.project_list.setContextMenuPolicy(Qt.CustomContextMenu) # 右クリックメニューを有効化
+        self.project_list.customContextMenuRequested.connect(self.show_project_context_menu) # 右クリックシグナルを接続
         self.project_list.itemClicked.connect(self.filter_by_project)
         nav_layout.addWidget(self.project_list)
-        self.update_project_list()
+        self.update_project_list() # Load後なのでここで呼ぶ
         add_project_btn = QPushButton('➕ プロジェクト追加')
         add_project_btn.clicked.connect(self.add_project)
         nav_layout.addWidget(add_project_btn)
@@ -147,8 +153,13 @@ class TaskManager(QMainWindow):
         self.task_list.setColumnCount(5)
         self.task_list.setHorizontalHeaderLabels(['完了', 'タイトル', '期限日', '状態', '繰り返し'])
         self.task_list.setSelectionBehavior(QAbstractItemView.SelectRows) # 行選択モード
+        self.task_list.setSelectionMode(QAbstractItemView.ExtendedSelection) # 複数選択モードを有効化
         self.task_list.setEditTriggers(QAbstractItemView.NoEditTriggers) # 直接編集不可
         self.task_list.verticalHeader().setVisible(False) # 垂直ヘッダー非表示
+        # 右クリックメニューのためにcontextMenuEventを設定
+        self.task_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.task_list.customContextMenuRequested.connect(self.show_task_context_menu)
+
         # 列幅の調整 (必要に応じて)
         header = self.task_list.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents) # 完了列
@@ -282,6 +293,15 @@ class TaskManager(QMainWindow):
         self.setCentralWidget(main_widget)
         self.clear_detail_panel()
 
+    def load_tasks_from_db(self):
+        """データベースからタスクをロードし、プロジェクトリストを更新する"""
+        self.tasks = db_manager.get_all_tasks()
+        # ロードしたタスクからプロジェクトリストを再構築
+        self.projects = sorted(list(set(task.project for task in self.tasks if task.project)))
+        print(f"ロードされたプロジェクト: {self.projects}")
+        # setup_ui 内の update_project_list() 呼び出しは load 後に行われるため、
+        # ここで明示的に呼ぶ必要はない。
+
     # 日報生成ツールを開く関数を更新
     def open_daily_report(self):
         """日報生成ツールを開く"""
@@ -293,12 +313,15 @@ class TaskManager(QMainWindow):
             if selected_rows:
                 for index in selected_rows:
                     row = index.row()
-                    # タスクのインデックスを取得
-                    task_index_item = self.task_list.item(row, 1)
+                    # タスクのインデックスを取得 (UserRoleから)
+                    task_index_item = self.task_list.item(row, 1) # タイトル列にインデックスを保存している
                     if task_index_item:
                         task_index = task_index_item.data(Qt.UserRole)
-                        if 0 <= task_index < len(self.tasks):
-                            selected_tasks.append(self.tasks[task_index])
+                        # UserRoleから取得したインデックスが有効かチェック
+                        if task_index is not None and 0 <= task_index < len(self.tasks):
+                             selected_tasks.append(self.tasks[task_index])
+                        else:
+                             print(f"警告: 日報生成で無効なタスクインデックス {task_index} (行: {row})")
 
             # 選択されたタスクがなければ確認
             if not selected_tasks:
@@ -313,9 +336,11 @@ class TaskManager(QMainWindow):
                 if reply == QMessageBox.Yes:
                     # 現在表示されているすべてのタスクを使用
                     for row in range(self.task_list.rowCount()):
-                        task_index = self.task_list.item(row, 1).data(Qt.UserRole)
-                        if 0 <= task_index < len(self.tasks):
-                            selected_tasks.append(self.tasks[task_index])
+                        task_index_item = self.task_list.item(row, 1)
+                        if task_index_item:
+                            task_index = task_index_item.data(Qt.UserRole)
+                            if task_index is not None and 0 <= task_index < len(self.tasks):
+                                selected_tasks.append(self.tasks[task_index])
                 else:
                     # 空のリストでダイアログを開く
                     pass
@@ -325,6 +350,7 @@ class TaskManager(QMainWindow):
             self.daily_report_app.show()
         except Exception as e:
             QMessageBox.critical(self, "エラー", f"日報生成ツールの起動に失敗しました。\n\nエラー詳細: {str(e)}")
+            traceback.print_exc() # 詳細なエラーをコンソールに出力
 
     def fetch_backlog_tasks(self):
         """Backlogからタスクを取得して更新"""
@@ -333,88 +359,122 @@ class TaskManager(QMainWindow):
             return
 
         try:
-            backlog_tasks = self.backlog_service.get_tasks()
+            backlog_tasks_data = self.backlog_service.get_tasks()
             # 既存のBacklogタスクのissue_keyをセットで保持
             existing_backlog_keys = {task.issue_key for task in self.tasks if task.source == 'backlog' and task.issue_key}
             added_count = 0
-            updated_count = 0 # 更新されたタスク数をカウント（オプション）
+            updated_count = 0
 
-            for task_data in backlog_tasks:
-                issue_key = task_data.get('issue_key') # 安全にキーを取得
+            for task_data in backlog_tasks_data:
+                issue_key = task_data.get('issue_key')
                 if not issue_key:
                     print(f"警告: issue_key がないBacklogタスクデータが見つかりました: {task_data.get('title')}")
-                    continue # issue_keyがないタスクはスキップ
+                    continue
 
-                # 既存タスクを検索 (更新のため)
+                # 既存タスクをメモリ内で検索
                 existing_task = next((task for task in self.tasks if task.issue_key == issue_key), None)
 
-                # --- 日付フォーマット ---
-                formatted_due_date = format_backlog_date(task_data.get('due_date'))
-                # ---------------------
+                # --- 日付とその他のデータを準備 ---
+                formatted_due_date_str = format_backlog_date(task_data.get('due_date'))
+                # _dict_to_task を使って日付文字列を datetime オブジェクトに変換
+                temp_task_for_parsing = db_manager._dict_to_task({
+                    'due_date': formatted_due_date_str,
+                    'start_date': None, # 他の日付も必要なら追加
+                    'actual_start_date': None,
+                    'actual_end_date': None,
+                    'creation_date': None,
+                    'repeat': None, # 'repeat' キーを追加
+                    # ダミーの必須フィールド
+                    'id': -1, 'title': '', 'status': '', 'estimated_time': 0, 'actual_time': 0
+                })
+                new_due_date_obj = temp_task_for_parsing.due_date
+                new_title = task_data['title']
+                new_status = task_data['status']
+                new_description = task_data['description']
+                new_project = task_data['project']
+                new_url = task_data['url']
+                new_project_id = task_data.get('project_id')
 
                 if existing_task:
                     # --- 既存タスクを更新 ---
                     needs_update = False
-                    if existing_task.title != task_data['title']:
-                        existing_task.title = task_data['title']
+                    if existing_task.title != new_title:
+                        existing_task.title = new_title
                         needs_update = True
-                    # --- 期限日の比較と更新 ---
-                    if existing_task.due_date != formatted_due_date: # Use formatted date for comparison and update
-                        existing_task.due_date = formatted_due_date
+                    if existing_task.due_date != new_due_date_obj:
+                        existing_task.due_date = new_due_date_obj
                         needs_update = True
-                    # -------------------------
-                    if existing_task.status != task_data['status']:
-                        existing_task.status = task_data['status']
+                    if existing_task.status != new_status:
+                        existing_task.status = new_status
                         needs_update = True
-                    if existing_task.description != task_data['description']:
-                        existing_task.description = task_data['description']
+                    if existing_task.description != new_description:
+                        existing_task.description = new_description
                         needs_update = True
-                    if existing_task.project != task_data['project']:
+                    if existing_task.project != new_project:
                         old_project = existing_task.project
-                        new_project = task_data['project']
                         existing_task.project = new_project
-                        # プロジェクトリストの更新ロジック (編集時と同様)
-                        if new_project and new_project not in self.projects:
-                            self.projects.append(new_project)
-                        if old_project and not any(t.project == old_project for t in self.tasks if t != existing_task):
-                             try:
-                                 self.projects.remove(old_project)
-                             except ValueError: pass
+                        # プロジェクトリストの更新はDB更新成功後に行う
                         needs_update = True
-                    # URLも更新するなら追加
-                    if existing_task.source_url != task_data['url']:
-                         existing_task.source_url = task_data['url']
+                    if existing_task.source_url != new_url:
+                         existing_task.source_url = new_url
                          needs_update = True
+                    # Backlog Project ID も更新する場合
+                    if existing_task.backlog_project_id != new_project_id:
+                        existing_task.backlog_project_id = new_project_id
+                        needs_update = True
 
                     if needs_update:
-                        updated_count += 1
+                        # --- DB更新 ---
+                        if db_manager.update_task(existing_task):
+                            updated_count += 1
+                            # プロジェクトリストの更新 (メモリ上)
+                            if existing_task.project != new_project: # プロジェクトが変わった場合のみ
+                                if new_project and new_project not in self.projects:
+                                    self.projects.append(new_project)
+                                    self.projects.sort()
+                                if old_project and not any(t.project == old_project for t in self.tasks if t != existing_task):
+                                     try:
+                                         self.projects.remove(old_project)
+                                     except ValueError: pass
+                        else:
+                            print(f"警告: タスク '{existing_task.title}' ({issue_key}) のDB更新に失敗しました。")
+                            # 必要であればメモリ上の変更を元に戻す処理を追加
                     # -------------------------
 
                 elif issue_key not in existing_backlog_keys:
                     # --- 新規タスクを追加 ---
                     new_task = Task(
-                        title=task_data['title'],
-                        due_date=formatted_due_date, # Use formatted date
-                        status=task_data['status'],
+                        title=new_title,
+                        due_date=new_due_date_obj,
+                        status=new_status,
                         repeat=None,
-                        description=task_data['description'],
-                        project=task_data['project'],
+                        description=new_description,
+                        project=new_project,
                         source='backlog',
                         issue_key=issue_key,
-                        backlog_project_id=task_data.get('project_id'), # project_idも安全に取得
-                        source_url=task_data['url']
+                        backlog_project_id=new_project_id,
+                        source_url=new_url
+                        # estimated_time など、Backlog API から取得できる他の属性も設定
                     )
-                    self.tasks.append(new_task)
-                    added_count += 1
-                    if new_task.project and new_task.project not in self.projects:
-                        self.projects.append(new_task.project)
-            self.update_project_list()
-            self.update_task_list()
+                    # --- DBに追加 (重複チェックは add_task 内で行われる) ---
+                    new_task_id = db_manager.add_task(new_task)
+                    if new_task_id:
+                        new_task.db_id = new_task_id # DB IDをセット
+                        self.tasks.append(new_task) # メモリ上のリストにも追加
+                        added_count += 1
+                        if new_task.project and new_task.project not in self.projects:
+                            self.projects.append(new_task.project)
+                            self.projects.sort() # プロジェクトリストをソート
+
+            # Backlog同期後はUIを更新
+            self.update_project_list() # プロジェクトリストUI更新
+            self.update_task_list() # タスクリストUI更新
             # 更新メッセージを改善
             message = f"Backlogタスクの同期が完了しました。\n\n"
             message += f"新規追加: {added_count}件\n"
             message += f"更新: {updated_count}件"
             QMessageBox.information(self, "Backlogタスク同期完了", message)
+
         except Exception as e:
             # エラーの詳細を出力
             print("Backlogタスクの取得または処理中にエラーが発生しました:")
@@ -439,658 +499,787 @@ class TaskManager(QMainWindow):
             filtered_tasks = [task for task in self.tasks if task.completed]
             self.filter_label.setText('✅ 完了したタスク')
         elif self.current_filter.startswith('プロジェクト:'):
-            project = self.current_filter.replace('プロジェクト:', '').strip()
-            filtered_tasks = [task for task in self.tasks if task.project == project]
-            self.filter_label.setText(f'📂 プロジェクト: {project}')
-        else:  # すべてのタスク
+            project_name = self.current_filter.replace('プロジェクト:', '').strip()
+            filtered_tasks = [task for task in self.tasks if task.project == project_name]
+            self.filter_label.setText(f'📂 プロジェクト: {project_name}')
+        else: # すべてのタスク
             filtered_tasks = self.tasks
             self.filter_label.setText('🗃️ すべてのタスク')
 
-        # --- ソート: 状態（未完了優先）、期限日 ---
-        filtered_tasks.sort(key=lambda x: (x.completed, x.due_date))
+        # --- ソートロジック (変更あり) ---
+        # 期限日（昇順）、未完了優先、タイトル（昇順）でソート
+        def sort_key(task):
+            # 完了タスクは最後に表示
+            completion_order = 1 if task.completed else 0
+            # 期限日がないタスクは最後に表示
+            if task.due_date is None:
+                due_date_order = datetime.max
+            elif isinstance(task.due_date, (datetime, date)):
+                due_date_order = task.due_date
+            else:
+                # 文字列など他の型の場合は、文字列として扱う
+                # 他の日付よりも後に表示されるようにする
+                due_date_order = datetime.max
+            # タイトルでソート
+            title_order = task.title if task.title else ""
+            return (completion_order, due_date_order, title_order)
 
-        # --- テーブル更新 ---
-        self.task_list.setRowCount(0) # テーブルをクリア
-        # シグナルの一時的なブロック (再帰呼び出し防止)
-        self.task_list.blockSignals(True)
-        # 以前の接続をクリア (重要: メモリリークや意図しない動作を防ぐ)
-        for row, connections in list(self._checkbox_connections.items()):
-            try:
-                cb = self.task_list.cellWidget(row, 0)
-                if cb:
-                    for signal, handler in connections:
-                        cb.stateChanged.disconnect(handler)
-            except RuntimeError: # ウィジェットが既に削除されている場合など
-                pass
-        self._checkbox_connections.clear()
+        filtered_tasks.sort(key=sort_key)
 
+        # --- QTableWidget の更新 ---
+        self.task_list.setRowCount(len(filtered_tasks))
+        # 既存のシグナル接続を解除
+        for row, col in self._checkbox_connections:
+             try:
+                 self.task_list.cellWidget(row, col).stateChanged.disconnect(self._checkbox_connections[(row, col)])
+             except (TypeError, RuntimeError):
+                 pass # 既に接続が解除されているか、ウィジェットが存在しない場合
 
-        for task in filtered_tasks:
-            row_position = self.task_list.rowCount()
-            self.task_list.insertRow(row_position)
-
-            # --- 0: 完了 (チェックボックス) ---
+        for row, task in enumerate(filtered_tasks):
+            # 完了チェックボックス
             checkbox = QCheckBox()
             checkbox.setChecked(task.completed)
-            # チェックボックスの状態変更をハンドルするラムダ関数を作成
-            # row_position と task の元のインデックスをキャプチャ
-            original_task_index = self.tasks.index(task)
-            handler = lambda state, r=row_position, idx=original_task_index: self.handle_checkbox_change(state, r, idx)
-            checkbox.stateChanged.connect(handler)
-            # 接続を保存して後で切断できるようにする
-            if row_position not in self._checkbox_connections:
-                self._checkbox_connections[row_position] = []
-            self._checkbox_connections[row_position].append((checkbox.stateChanged, handler))
+            # ラムダ式でタスクのインデックスを渡す
+            # 接続を管理するために、接続オブジェクトを保存
+            connection = lambda state, r=row, t_idx=self.tasks.index(task): self.handle_checkbox_change(state, r, t_idx)
+            checkbox.stateChanged.connect(connection)
+            self._checkbox_connections[(row, 0)] = connection # 接続を保存
+            self.task_list.setCellWidget(row, 0, checkbox)
 
-            # チェックボックスを中央揃えにするためのコンテナウィジェット
-            widget = QWidget()
-            layout = QHBoxLayout(widget)
-            layout.addWidget(checkbox)
-            layout.setAlignment(Qt.AlignCenter)
-            layout.setContentsMargins(0,0,0,0)
-            widget.setLayout(layout)
-            self.task_list.setCellWidget(row_position, 0, widget)
-
-
-            # --- 1: タイトル ---
+            # タイトル (UserRoleにタスクの元のインデックスを保存)
             title_item = QTableWidgetItem(task.title)
-            title_item.setData(Qt.UserRole, original_task_index) # 元のリストでのインデックスを保存
-            self.task_list.setItem(row_position, 1, title_item)
+            title_item.setData(Qt.UserRole, self.tasks.index(task)) # 元のリストでのインデックスを保存
+            self.task_list.setItem(row, 1, title_item)
 
-            # --- 2: 期限日 ---
-            due_date_item = QTableWidgetItem(task.due_date)
-            self.task_list.setItem(row_position, 2, due_date_item)
+            # 期限日
+            due_date_str = ''
+            if task.due_date:
+                if isinstance(task.due_date, (datetime, date)):
+                    due_date_str = task.due_date.strftime('%Y/%m/%d')
+                elif isinstance(task.due_date, str):
+                    due_date_str = task.due_date
+                else:
+                    print(f"警告: タスク '{task.title}' の期限日が不正な型です: {type(task.due_date)}")
+            due_date_item = QTableWidgetItem(due_date_str)
+            self.task_list.setItem(row, 2, due_date_item)
 
-            # --- 3: 状態 ---
+            # 状態
             status_item = QTableWidgetItem(task.status)
-            self.task_list.setItem(row_position, 3, status_item)
+            self.task_list.setItem(row, 3, status_item)
 
-            # --- 4: 繰り返し ---
+            # 繰り返し
             repeat_item = QTableWidgetItem(task.repeat_display_text())
-            self.task_list.setItem(row_position, 4, repeat_item)
+            self.task_list.setItem(row, 4, repeat_item)
 
-            # --- 行のスタイル (完了済みタスクはグレーアウト) ---
+            # 完了したタスクの行を灰色にする
             if task.completed:
-                for col in range(1, self.task_list.columnCount()): # チェックボックス以外の列
-                    item = self.task_list.item(row_position, col)
+                for col in range(self.task_list.columnCount()):
+                    item = self.task_list.item(row, col)
                     if item:
-                        item.setForeground(QColor(150, 150, 150))
-                        # item.setBackground(QColor(240, 240, 240)) # 背景色も変える場合
+                        item.setForeground(QColor(150, 150, 150)) # 灰色に設定
+                    # チェックボックスウィジェットは個別にスタイル設定が必要ならここに追加
 
-        # シグナルのブロックを解除
-        self.task_list.blockSignals(False)
+        # 選択状態をクリア
+        self.task_list.clearSelection()
+        # 詳細パネルをクリア
+        self.clear_detail_panel()
+        self._checkbox_connections.clear() # 辞書をクリア
+        print("タスクリストUIを更新しました。")
 
-        # 詳細パネルを更新 (現在の選択に基づいて)
-        self.display_task_detail_from_selection()
 
     def handle_checkbox_change(self, state, row, task_index):
-        """テーブル内のチェックボックスの状態が変更されたときに呼び出される"""
-        if task_index < 0 or task_index >= len(self.tasks):
-            print(f"エラー: 不正なタスクインデックス {task_index} (行 {row})")
-            self.update_task_list() # リストを再同期
-            return
-
-        try:
+        """タスクリストのチェックボックスの状態変更を処理する"""
+        # task_index は self.tasks リスト内での元のインデックス
+        if 0 <= task_index < len(self.tasks):
             task = self.tasks[task_index]
-            is_checked = (state == Qt.Checked)
+            task.completed = state == Qt.Checked
+            # DBを更新
+            if db_manager.update_task(task):
+                print(f"タスク '{task.title}' の完了状態を更新しました: {task.completed}")
+                # UIを更新して完了タスクを灰色にするなどの表示を反映
+                self.update_task_list()
+            else:
+                print(f"警告: タスク '{task.title}' の完了状態のDB更新に失敗しました。")
+                # DB更新失敗時はUIの状態を元に戻すなどのエラー処理が必要になる場合がある
+        else:
+            print(f"警告: 無効なタスクインデックス {task_index} でチェックボックス変更が発生しました。")
 
-            # タスクの状態を更新 (completed セッター経由で status も更新)
-            task.completed = is_checked
-
-            # テーブルの表示を更新 (状態列、文字色)
-            status_item = self.task_list.item(row, 3)
-            if status_item:
-                status_item.setText(task.status)
-
-            color = QColor(150, 150, 150) if is_checked else QColor(0, 0, 0)
-            for col in range(1, self.task_list.columnCount()):
-                item = self.task_list.item(row, col)
-                if item:
-                    item.setForeground(color)
-
-            # 詳細パネルがこのタスクを表示している場合、詳細パネルも更新
-            current_row = self.task_list.currentRow()
-            if current_row == row:
-                self.display_task_detail(task)
-
-            # フィルタによってはリストの再構築が必要な場合がある
-            if self.current_filter in ['未完了タスク', '完了したタスク', '今日のタスク']:
-                 # QTimer.singleShot(0, self.update_task_list) # 遅延更新 (オプション)
-                 self.update_task_list() # 即時更新
-
-        except IndexError:
-             print(f"エラー: チェックボックス変更処理中にインデックス {task_index} が範囲外になりました。")
-             self.update_task_list() # リストを再同期
 
     def display_task_detail_from_selection(self):
-        """テーブルで現在選択されている行に基づいて詳細パネルを表示する"""
+        """タスクリストで選択されたタスクの詳細を表示する"""
+        # 現在選択されている行を取得
         current_row = self.task_list.currentRow()
+        
+        # 選択された行がない場合は詳細パネルをクリア
         if current_row < 0:
             self.clear_detail_panel()
             return
-
-        task_index_item = self.task_list.item(current_row, 1) # タイトル列にインデックスを保存した
-        if task_index_item is None:
-             print(f"エラー: 行 {current_row} のタイトルアイテムが見つかりません。")
-             self.clear_detail_panel()
-             return
-
-        task_index = task_index_item.data(Qt.UserRole)
-        if task_index is None or task_index < 0 or task_index >= len(self.tasks):
-            print(f"エラー: 行 {current_row} から無効なタスクインデックス {task_index} を取得しました。")
+            
+        # タイトル列のアイテムからタスクのインデックスを取得
+        title_item = self.task_list.item(current_row, 1)
+        if not title_item:
             self.clear_detail_panel()
-            # リストの不整合の可能性があるため更新
-            self.update_task_list()
             return
-
-        try:
+            
+        # UserRoleに保存した元のインデックスを取得
+        task_index = title_item.data(Qt.UserRole)
+        
+        # インデックスが有効かチェック
+        if task_index is not None and 0 <= task_index < len(self.tasks):
+            # 対応するタスクを取得して詳細パネルに表示
             task = self.tasks[task_index]
             self.display_task_detail(task)
-        except IndexError:
-            print(f"エラー: インデックス {task_index} でタスクの取得に失敗しました。")
+            print(f"タスク詳細表示: '{task.title}' (インデックス: {task_index})")
+        else:
+            print(f"警告: 無効なタスクインデックス {task_index} が選択されました（行: {current_row}）")
             self.clear_detail_panel()
-            self.update_task_list()
+
 
     def display_task_detail(self, task):
-        """指定されたタスクオブジェクトの詳細を表示する"""
+        """指定されたタスクの詳細を右サイドパネルに表示する"""
         self.detail_title.setText(task.title)
-        self.detail_planned_period.setText(f"期限日: {task.due_date}")
-        self.detail_status.setText(f"状態: {task.status}") # 状態を表示
-        repeat_text = "繰り返し: " + task.repeat_text() if task.repeat else "繰り返し: なし"
-        self.detail_repeat.setText(repeat_text)
-        project_text = f"プロジェクト: {task.project}" if task.project else "プロジェクト: なし"
-        self.detail_project.setText(project_text)
-        self.detail_description.setText(task.description or "説明はありません")
+        # 予定期間の表示を更新
+        planned_period_text = ""
+        if task.start_date and task.due_date:
+            # 開始日と期限日の両方がある場合
+            start_date_str = task.start_date.strftime('%Y/%m/%d') if hasattr(task.start_date, 'strftime') else str(task.start_date)
+            due_date_str = task.due_date.strftime('%Y/%m/%d') if hasattr(task.due_date, 'strftime') else str(task.due_date)
+            planned_period_text = f"予定期間: {start_date_str} - {due_date_str}"
+        elif task.due_date:
+            # 期限日のみある場合
+            due_date_str = task.due_date.strftime('%Y/%m/%d') if hasattr(task.due_date, 'strftime') else str(task.due_date)
+            planned_period_text = f"期限日: {due_date_str}"
+        elif task.start_date:
+            # 開始日のみある場合
+            start_date_str = task.start_date.strftime('%Y/%m/%d') if hasattr(task.start_date, 'strftime') else str(task.start_date)
+            planned_period_text = f"開始日: {start_date_str}"
+        self.detail_planned_period.setText(planned_period_text)
 
-        # 予定時間を表示
-        self.detail_estimated_time.setText(f"予定時間: {task.estimated_time:.1f} h")
+        self.detail_status.setText(f"状態: {task.status}")
+        self.detail_repeat.setText(f"繰り返し: {task.repeat_display_text()}")
+        self.detail_project.setText(f"プロジェクト: {task.project if task.project else 'なし'}")
 
-        # 実績時間を設定
-        if hasattr(self, 'detail_actual_time_spin'):
-            self.detail_actual_time_spin.setValue(task.actual_time)
+        # --- 以下は元のコードと同じ ---
+        # 時間表示を更新
+        estimated_text = f"予定時間: {task.estimated_time} h" if task.estimated_time is not None else "予定時間: 未設定"
+        self.detail_estimated_time.setText(estimated_text)
+        self.detail_actual_time_spin.setValue(task.actual_time if task.actual_time is not None else 0.0)
 
-        # 実績期間の日付を設定 (予定期間のデフォルト値を使用)
-        try:
-            # 実績開始日を設定：タスクに実績開始日がある場合はそれを使用、なければ予定開始日を使用
-            if hasattr(self, 'actual_start_date_edit'):
-                if task.actual_start_date:
-                    # 既存の実績開始日があれば使用
-                    date_parts = task.actual_start_date.split('/')
-                    self.actual_start_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
-                elif task.start_date:
-                    # 実績開始日がなければ予定開始日を設定
-                    date_parts = task.start_date.split('/')
-                    self.actual_start_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
-                else:
-                    # どちらもなければ今日の日付
-                    self.actual_start_date_edit.setDate(QDate.currentDate())
+        # 実績期間の表示と編集
+        self.actual_start_date_edit.setDate(task.actual_start_date if task.actual_start_date else QDate.currentDate())
+        self.actual_end_date_edit.setDate(task.actual_end_date if task.actual_end_date else QDate.currentDate())
+        # 日付がNoneの場合は無効な日付を設定して表示をクリア
+        if task.actual_start_date is None:
+             self.actual_start_date_edit.setDate(QDate())
+        if task.actual_end_date is None:
+             self.actual_end_date_edit.setDate(QDate())
 
-            # 実績終了日を設定：タスクに実績終了日がある場合はそれを使用、なければ予定終了日(期限日)を使用
-            if hasattr(self, 'actual_end_date_edit'):
-                if task.actual_end_date:
-                    # 既存の実績終了日があれば使用
-                    date_parts = task.actual_end_date.split('/')
-                    self.actual_end_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
-                elif task.due_date:
-                    # 実績終了日がなければ予定終了日を設定
-                    date_parts = task.due_date.split('/')
-                    self.actual_end_date_edit.setDate(QDate(int(date_parts[0]), int(date_parts[1]), int(date_parts[2])))
-                else:
-                    # どちらもなければ今日の日付
-                    self.actual_end_date_edit.setDate(QDate.currentDate())
-        except (ValueError, IndexError, AttributeError) as e:
-            print(f"警告: 日付の設定中にエラーが発生しました: {e}")
-            # エラーが発生した場合は今日の日付を設定
-            if hasattr(self, 'actual_start_date_edit'):
-                self.actual_start_date_edit.setDate(QDate.currentDate())
-            if hasattr(self, 'actual_end_date_edit'):
-                self.actual_end_date_edit.setDate(QDate.currentDate())
 
-        if task.comments:
-            self.comments_list.setPlainText("\n".join(task.comments))
-        else:
-            self.comments_list.setPlainText("コメントはありません")
+        self.detail_description.setText(task.description)
+        # コメント表示
+        comments_text = "\n".join([f"- {c['timestamp'].strftime('%Y/%m/%d %H:%M')} {c['text']}" for c in task.comments])
+        self.comments_list.setText(comments_text)
 
-        # コントロールを有効化
+        # 編集・削除ボタンを有効化
         self.edit_button.setEnabled(True)
-        self.status_change_button.setEnabled(True) # 状態変更ボタンを有効化
+        self.status_change_button.setEnabled(True)
         self.delete_button.setEnabled(True)
+        # コメント入力関連を有効化
         self.comment_input.setEnabled(True)
-        # ボタン名で検索 (より安全)
-        add_comment_btn = self.detail_widget.findChild(QPushButton, "add_comment_btn")
-        if add_comment_btn: add_comment_btn.setEnabled(True)
+        self.findChild(QPushButton, "add_comment_btn").setEnabled(True) # オブジェクト名でボタンを取得
+        self.detail_actual_time_spin.setEnabled(True)
+        self.actual_start_date_edit.setEnabled(True)
+        self.actual_end_date_edit.setEnabled(True)
+
+        # 現在表示しているタスクを保持
+        self.current_detail_task = task
+
 
     def clear_detail_panel(self):
-        """詳細パネルの内容をクリアし、コントロールを無効化する"""
-        self.detail_title.setText("タスクを選択してください")
+        """右サイドの詳細パネルをクリアする"""
+        self.detail_title.setText("タスクが選択されていません")
         self.detail_planned_period.setText("")
-        self.detail_status.setText("") # 状態をクリア
+        self.detail_status.setText("")
         self.detail_repeat.setText("")
         self.detail_project.setText("")
+        self.detail_estimated_time.setText("")
+        self.detail_actual_time_spin.setValue(0.0)
+        self.actual_start_date_edit.setDate(QDate()) # 無効な日付を設定
+        self.actual_end_date_edit.setDate(QDate())   # 無効な日付を設定
         self.detail_description.setText("")
-        self.comments_list.setPlainText("")
+        self.comments_list.setText("")
         self.comment_input.clear()
-        # コントロールを無効化
+
+        # 編集・削除ボタンを無効化
         self.edit_button.setEnabled(False)
-        self.status_change_button.setEnabled(False) # 状態変更ボタンを無効化
+        self.status_change_button.setEnabled(False)
         self.delete_button.setEnabled(False)
+        # コメント入力関連を無効化
         self.comment_input.setEnabled(False)
-        add_comment_btn = self.detail_widget.findChild(QPushButton, "add_comment_btn")
-        if add_comment_btn: add_comment_btn.setEnabled(False)
+        add_comment_btn = self.findChild(QPushButton, "add_comment_btn")
+        if add_comment_btn:
+             add_comment_btn.setEnabled(False)
+        self.detail_actual_time_spin.setEnabled(False)
+        self.actual_start_date_edit.setEnabled(False)
+        self.actual_end_date_edit.setEnabled(False)
+
+        self.current_detail_task = None # 現在表示しているタスクをクリア
+
 
     def add_task(self):
-        """新しいタスクを追加するダイアログを表示し、タスクリストに追加する"""
-        dialog = AddTaskDialog(self, self.projects)
-        if dialog.exec_():
-            task_data = dialog.get_task_data()
-            if not task_data['title'].strip():
-                 QMessageBox.warning(self, "入力エラー", "タスクのタイトルは必須です。")
-                 return
-
+        """新しいタスクを追加するダイアログを表示する"""
+        dialog = AddTaskDialog(self.projects, self)
+        if dialog.exec_() == QDialog.Accepted:
+            new_task_data = dialog.get_task_data()
+            # 新しいTaskオブジェクトを作成
             new_task = Task(
-                title=task_data['title'].strip(),
-                start_date=task_data['start_date'], # 開始日を追加
-                due_date=task_data['due_date'],     # 終了日(期限日)
-                status=task_data['status'],
-                repeat=task_data['repeat'],
-                description=task_data['description'],
-                project=task_data['project'],
-                estimated_time=task_data['estimated_time'] # 予定時間を追加
-                # 実績関連は新規追加時には設定しない
+                title=new_task_data['title'],
+                due_date=new_task_data['due_date'],
+                repeat=new_task_data['repeat'],
+                description=new_task_data['description'],
+                status=new_task_data['status'],
+                project=new_task_data['project'],
+                estimated_time=new_task_data['estimated_time'],
+                start_date=new_task_data['start_date'] # 開始日を追加
             )
-            self.tasks.append(new_task)
+            # データベースに追加
+            new_task_id = db_manager.add_task(new_task)
+            if new_task_id:
+                new_task.db_id = new_task_id # DBから返されたIDをタスクオブジェクトに設定
+                self.tasks.append(new_task) # メモリ上のリストに追加
+                # 新しいプロジェクトが追加されたかチェックし、プロジェクトリストを更新
+                if new_task.project and new_task.project not in self.projects:
+                    self.projects.append(new_task.project)
+                    self.projects.sort() # プロジェクトリストをソート
+                    self.update_project_list() # プロジェクトリストUIを更新
+                self.update_task_list() # タスクリストUIを更新
+                QMessageBox.information(self, "成功", "タスクが追加されました。")
+            else:
+                QMessageBox.warning(self, "エラー", "タスクの追加に失敗しました。")
 
-            if new_task.project and new_task.project not in self.projects:
-                self.projects.append(new_task.project)
-                self.update_project_list() # プロジェクトリストも更新
-
-            self.update_task_list() # テーブルを更新
-
-            # 新しく追加されたタスクを選択状態にする (オプション)
-            new_task_index = len(self.tasks) - 1
-            for row in range(self.task_list.rowCount()):
-                 item = self.task_list.item(row, 1) # タイトル列のアイテム
-                 if item and item.data(Qt.UserRole) == new_task_index:
-                     self.task_list.setCurrentCell(row, 0) # 行を選択
-                     break
 
     def edit_task(self):
-        """選択されているタスクを編集するダイアログを表示する"""
-        current_row = self.task_list.currentRow()
-        if current_row < 0:
+        """選択されたタスクを編集するダイアログを表示する"""
+        selected_items = self.task_list.selectedItems()
+        if not selected_items:
+            QMessageBox.warning(self, "警告", "編集するタスクを選択してください。")
             return
 
-        task_index_item = self.task_list.item(current_row, 1)
-        if task_index_item is None: return # 安全策
-        task_index = task_index_item.data(Qt.UserRole)
+        # 選択された行の最初のアイテムからタスクのインデックスを取得
+        first_selected_item = selected_items[0]
+        row = first_selected_item.row()
+        title_item = self.task_list.item(row, 1) # タイトル列のアイテム
+        if title_item:
+            task_index = title_item.data(Qt.UserRole) # UserRoleに保存した元のインデックスを取得
+            if task_index is not None and 0 <= task_index < len(self.tasks):
+                task_to_edit = self.tasks[task_index]
 
-        try:
-            task = self.tasks[task_index]
-        except IndexError:
-            print(f"エラー: 編集のためのインデックス {task_index} が不正です。")
-            self.update_task_list()
-            return
+                dialog = EditTaskDialog(task_to_edit, self.projects, self)
+                if dialog.exec_() == QDialog.Accepted:
+                    updated_task_data = dialog.get_task_data()
 
-        dialog = EditTaskDialog(self, self.projects, task)
-        if dialog.exec_():
-            task_data = dialog.get_task_data()
-            if not task_data['title'].strip():
-                 QMessageBox.warning(self, "入力エラー", "タスクのタイトルは必須です。")
-                 return
+                    # タスクオブジェクトの属性を更新
+                    task_to_edit.title = updated_task_data['title']
+                    task_to_edit.due_date = updated_task_data['due_date']
+                    task_to_edit.repeat = updated_task_data['repeat']
+                    task_to_edit.description = updated_task_data['description']
+                    task_to_edit.status = updated_task_data['status']
+                    old_project = task_to_edit.project # 更新前のプロジェクト名を保持
+                    task_to_edit.project = updated_task_data['project']
+                    task_to_edit.estimated_time = updated_task_data['estimated_time']
+                    task_to_edit.start_date = updated_task_data['start_date'] # 開始日を更新
 
-            # タスクデータを更新
-            task.title = task_data['title'].strip()
-            task.start_date = task_data['start_date'] # 開始日を更新
-            task.due_date = task_data['due_date']     # 終了日(期限日)を更新
-            task.status = task_data['status'] # ステータスを更新
-            task.repeat = task_data['repeat']
-            task.description = task_data['description']
-            task.estimated_time = task_data['estimated_time'] # 予定時間を更新
-            # 実績関連は編集ダイアログでは更新しない (詳細パネルで行う)
+                    # データベースを更新
+                    if db_manager.update_task(task_to_edit):
+                        print(f"タスク '{task_to_edit.title}' を更新しました。")
+                        # プロジェクトリストの更新チェック
+                        if old_project != task_to_edit.project:
+                            # 新しいプロジェクトが追加されたかチェック
+                            if task_to_edit.project and task_to_edit.project not in self.projects:
+                                self.projects.append(task_to_edit.project)
+                                self.projects.sort()
+                            # 元のプロジェクトに他のタスクがないかチェックし、なければリストから削除
+                            if old_project and not any(t.project == old_project for t in self.tasks if t != task_to_edit):
+                                try:
+                                    self.projects.remove(old_project)
+                                except ValueError:
+                                    pass # 既にリストにない場合は何もしない
+                            self.update_project_list() # プロジェクトリストUIを更新
 
-            old_project = task.project
-            new_project = task_data['project']
-            task.project = new_project
+                        self.update_task_list() # タスクリストUIを更新
+                        # 詳細パネルも更新（編集したタスクが表示されている場合）
+                        if self.current_detail_task and self.current_detail_task.db_id == task_to_edit.db_id:
+                             self.display_task_detail(task_to_edit)
+                        QMessageBox.information(self, "成功", "タスクが更新されました。")
+                    else:
+                        QMessageBox.warning(self, "エラー", "タスクの更新に失敗しました。")
+            else:
+                print(f"警告: 編集対象として無効なタスクインデックス {task_index} が選択されました。")
+                QMessageBox.warning(self, "エラー", "選択されたタスクが見つかりませんでした。")
+        else:
+            self.clear_detail_panel()
 
-            # プロジェクトリストの更新が必要かチェック
-            project_changed = old_project != new_project
-            needs_project_list_update = False
-            if project_changed:
-                 if new_project and new_project not in self.projects:
-                     self.projects.append(new_project)
-                     needs_project_list_update = True
-                 if old_project and not any(t.project == old_project for t in self.tasks):
-                      try:
-                          self.projects.remove(old_project)
-                          needs_project_list_update = True
-                      except ValueError: pass # 無視
-
-            if needs_project_list_update:
-                self.update_project_list()
-
-            self.update_task_list() # テーブル全体を更新するのが最も簡単
-
-            # 編集された行を再選択
-            for row in range(self.task_list.rowCount()):
-                 item = self.task_list.item(row, 1)
-                 if item and item.data(Qt.UserRole) == task_index:
-                     self.task_list.setCurrentCell(row, 0)
-                     break
 
     def change_selected_task_status(self):
-        """選択されているタスクの状態を変更するドロップダウンを表示"""
-        current_row = self.task_list.currentRow()
-        if current_row < 0:
+        """選択されたタスクの状態を変更するダイアログを表示する"""
+        selected_items = self.task_list.selectedItems()
+        if not selected_items:
+            QMessageBox.warning(self, "警告", "状態を変更するタスクを選択してください。")
             return
 
-        task_index_item = self.task_list.item(current_row, 1)
-        if task_index_item is None: return
-        task_index = task_index_item.data(Qt.UserRole)
+        # 選択された行の最初のアイテムからタスクのインデックスを取得
+        first_selected_item = selected_items[0]
+        row = first_selected_item.row()
+        title_item = self.task_list.item(row, 1) # タイトル列のアイテム
+        if title_item:
+            task_index = title_item.data(Qt.UserRole) # UserRoleに保存した元のインデックスを取得
+            if task_index is not None and 0 <= task_index < len(self.tasks):
+                task_to_change = self.tasks[task_index]
 
-        try:
-            task = self.tasks[task_index]
-        except IndexError:
-            print(f"エラー: 状態変更のためのインデックス {task_index} が不正です。")
-            self.update_task_list()
-            return
+                # 状態選択ダイアログを表示
+                statuses = ['未着手', '進行中', '完了', '保留'] # 利用可能な状態リスト
+                current_status_index = statuses.index(task_to_change.status) if task_to_change.status in statuses else 0
 
-        statuses = ["未着手", "進行中", "完了"]
-        current_status_index = statuses.index(task.status) if task.status in statuses else 0
+                new_status, ok = QInputDialog.getItem(
+                    self, "状態変更", f"タスク '{task_to_change.title}' の新しい状態を選択してください:",
+                    statuses, current_status_index, False
+                )
 
-        new_status, ok = QInputDialog.getItem(
-            self,
-            "状態を変更",
-            "新しい状態を選択してください:",
-            statuses,
-            current_status_index,
-            False  # 編集不可
-        )
+                if ok and new_status and new_status != task_to_change.status:
+                    task_to_change.status = new_status
+                    # データベースを更新
+                    if db_manager.update_task(task_to_change):
+                        print(f"タスク '{task_to_change.title}' の状態を '{new_status}' に変更しました。")
+                        self.update_task_list() # UIを更新
+                        # 詳細パネルも更新
+                        if self.current_detail_task and self.current_detail_task.db_id == task_to_change.db_id:
+                             self.display_task_detail(task_to_change)
+                        QMessageBox.information(self, "成功", "タスクの状態が更新されました。")
+                    else:
+                        QMessageBox.warning(self, "エラー", "タスクの状態の更新に失敗しました。")
+            else:
+                print(f"警告: 状態変更対象として無効なタスクインデックス {task_index} が選択されました。")
+                QMessageBox.warning(self, "エラー", "選択されたタスクが見つかりませんでした。")
+        else:
+            self.clear_detail_panel()
 
-        if ok and new_status and new_status != task.status:
-            task.status = new_status
-            # テーブルの該当行を更新
-            # チェックボックスの状態も同期させる
-            cb_widget = self.task_list.cellWidget(current_row, 0)
-            if cb_widget:
-                # コンテナウィジェットからチェックボックスを取得
-                cb = cb_widget.findChild(QCheckBox)
-                if cb:
-                    # チェックボックスの状態変更シグナルを一時的に切断
-                    connections = self._checkbox_connections.get(current_row, [])
-                    for signal, handler in connections:
-                        try:
-                            cb.stateChanged.disconnect(handler)
-                        except TypeError: pass # 接続されていない場合など
-                    # チェックボックスの状態を設定
-                    cb.setChecked(task.completed)
-                    # シグナルを再接続
-                    for signal, handler in connections:
-                        try:
-                            cb.stateChanged.connect(handler)
-                        except TypeError: pass
-
-            # 状態テキストを更新
-            status_item = self.task_list.item(current_row, 3)
-            if status_item:
-                status_item.setText(task.status)
-
-            # 文字色を更新
-            color = QColor(150, 150, 150) if task.completed else QColor(0, 0, 0)
-            for col in range(1, self.task_list.columnCount()):
-                item = self.task_list.item(current_row, col)
-                if item:
-                    item.setForeground(color)
-
-            # 詳細パネルを更新
-            self.display_task_detail(task)
-
-            # フィルタによってはリストの再構築が必要な場合がある
-            if self.current_filter in ['未完了タスク', '完了したタスク', '今日のタスク']:
-                 self.update_task_list()
 
     def delete_task(self):
         """選択されているタスクを削除する"""
-        current_row = self.task_list.currentRow()
-        if current_row < 0:
+        selected_items = self.task_list.selectedItems()
+        if not selected_items:
+            QMessageBox.warning(self, "警告", "削除するタスクを選択してください。")
             return
 
-        task_index_item = self.task_list.item(current_row, 1)
-        if task_index_item is None: return
-        task_index = task_index_item.data(Qt.UserRole)
+        # 選択された行の最初のアイテムからタスクのインデックスを取得
+        first_selected_item = selected_items[0]
+        row = first_selected_item.row()
+        title_item = self.task_list.item(row, 1) # タイトル列のアイテム
+        if title_item:
+            task_index = title_item.data(Qt.UserRole) # UserRoleに保存した元のインデックスを取得
+            if task_index is not None and 0 <= task_index < len(self.tasks):
+                task_to_delete = self.tasks[task_index]
 
-        try:
-            task = self.tasks[task_index]
-        except IndexError:
-            print(f"エラー: 削除のためのインデックス {task_index} が不正です。")
-            self.update_task_list()
-            return
+                # 削除確認ダイアログ
+                reply = QMessageBox.question(
+                    self, '削除の確認',
+                    f"タスク '{task_to_delete.title}' を削除しますか？",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+                )
 
-        reply = QMessageBox.question(
-            self, 'タスク削除',
-            f'タスク "{task.title}" を削除しますか？\nこの操作は元に戻せません。',
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
-        )
+                if reply == QMessageBox.Yes:
+                    # データベースから削除
+                    if hasattr(task_to_delete, 'db_id') and task_to_delete.db_id is not None:
+                        if db_manager.delete_task(task_to_delete.db_id):
+                            print(f"タスク '{task_to_delete.title}' をデータベースから削除しました。")
+                            # メモリ上のリストから削除
+                            del self.tasks[task_index]
+                            # プロジェクトリストの更新チェック
+                            if task_to_delete.project and task_to_delete.project in self.projects:
+                                # 同じプロジェクトを持つ他のタスクがないか確認
+                                if not any(t.project == task_to_delete.project for t in self.tasks):
+                                    try:
+                                        self.projects.remove(task_to_delete.project)
+                                        self.update_project_list() # プロジェクトリストUIを更新
+                                    except ValueError:
+                                        pass # 既にリストにない場合は何もしない
 
-        if reply == QMessageBox.Yes:
-            project_to_check = task.project
-            # タスクリストから削除
-            del self.tasks[task_index]
-
-            # プロジェクトリストの更新が必要かチェック
-            needs_project_update = False
-            if project_to_check:
-                 if not any(t.project == project_to_check for t in self.tasks):
-                     try:
-                         self.projects.remove(project_to_check)
-                         needs_project_update = True
-                     except ValueError: pass
-
-            if needs_project_update:
-                self.update_project_list()
-
-            # テーブルから行を削除する前にインデックスを更新する必要があるか確認
-            # QTableWidget では行を削除すると、それ以降の行の物理的なインデックスが変わるが、
-            # 各アイテムに保存した元の task index (UserRole) は変わらない。
-            # そのため、UserRole を更新する必要はないが、次の update_task_list で再構築される。
-            # ここで即時反映させるために行を削除する。
-            self.task_list.removeRow(current_row)
-
-            # 削除後に選択がなくなったか、別の行が選択されたかで詳細パネルを更新
-            if self.task_list.rowCount() == 0 or self.task_list.currentRow() < 0:
-                 self.clear_detail_panel()
+                            self.update_task_list() # タスクリストUIを更新
+                            QMessageBox.information(self, "成功", "タスクが削除されました。")
+                        else:
+                            QMessageBox.warning(self, "エラー", "タスクの削除に失敗しました。")
+                    else:
+                        QMessageBox.warning(self, "エラー", "タスクにデータベースIDが設定されていません。")
             else:
-                 # 削除後、通常は次の行（または前の行）が選択される
-                 self.display_task_detail_from_selection()
+                print(f"警告: 削除対象として無効なタスクインデックス {task_index} が選択されました。")
+                QMessageBox.warning(self, "エラー", "選択されたタスクが見つかりませんでした。")
+        else:
+            self.clear_detail_panel()
 
-            # UserRole のインデックスがずれる可能性があるため、安全のためにリスト全体を更新するのが最も堅牢
-            # self.update_task_list() # removeRow の代わりにこちらを使う選択肢もある
 
     def add_comment_and_save_actuals(self):
-        """詳細パネルで入力されたコメント、実績時間、実績期間を選択中のタスクに保存する"""
-        current_row = self.task_list.currentRow()
-        if current_row < 0:
+        """コメントを追加し、実績時間と実績期間を保存する"""
+        if not self.current_detail_task:
+            QMessageBox.warning(self, "警告", "タスクを選択してください。")
             return
-        task_index_item = self.task_list.item(current_row, 1)
-        if task_index_item is None: return
-        task_index = task_index_item.data(Qt.UserRole)
 
-        try:
-            task = self.tasks[task_index]
+        comment_text = self.comment_input.text().strip()
+        actual_time = self.detail_actual_time_spin.value()
+        actual_start_date_q = self.actual_start_date_edit.date()
+        actual_end_date_q = self.actual_end_date_edit.date()
 
-            # 実績時間を保存 (ウィジェットが存在するか確認)
-            if hasattr(self, 'detail_actual_time_spin'):
-                actual_time = self.detail_actual_time_spin.value()
-                task.actual_time = actual_time
+        # QDateをdatetimeオブジェクトに変換 (無効な日付の場合はNone)
+        actual_start_date = actual_start_date_q.toPyDate() if actual_start_date_q.isValid() else None
+        actual_end_date = actual_end_date_q.toPyDate() if actual_end_date_q.isValid() else None
 
-            # 実績期間を保存 (ウィジェットが存在するか確認)
-            if hasattr(self, 'actual_start_date_edit') and hasattr(self, 'actual_end_date_edit'):
-                actual_start_qdate = self.actual_start_date_edit.date()
-                actual_end_qdate = self.actual_end_date_edit.date()
-                # QDateが有効かチェックしてから文字列に変換
-                task.actual_start_date = actual_start_qdate.toString('yyyy/MM/dd') if actual_start_qdate.isValid() else None
-                task.actual_end_date = actual_end_qdate.toString('yyyy/MM/dd') if actual_end_qdate.isValid() else None
-
-            # コメントを追加 (空でも実績保存のために実行)
-            comment_text = self.comment_input.text().strip()
+        # コメントまたは実績時間のどちらかがあれば保存処理を行う
+        if comment_text or actual_time > 0 or actual_start_date is not None or actual_end_date is not None:
+            # コメントを追加
             if comment_text:
-                task.add_comment(comment_text) # Taskクラスのadd_commentを呼ぶ
-                self.comment_input.clear()
+                new_comment = {
+                    'timestamp': datetime.now(),
+                    'text': comment_text
+                }
+                self.current_detail_task.comments.append(new_comment)
+                self.comment_input.clear() # 入力フィールドをクリア
 
-            # コメント表示を更新 (ウィジェットが存在するか確認)
-            if hasattr(self, 'comments_list'):
-                self.comments_list.setPlainText("\n".join(task.comments))
+            # 実績時間と実績期間を更新
+            self.current_detail_task.actual_time = actual_time
+            self.current_detail_task.actual_start_date = actual_start_date
+            self.current_detail_task.actual_end_date = actual_end_date
 
-            # 必要であれば、ここでタスクリストの表示を更新
-            # self.update_task_list()
+            # データベースを更新
+            if db_manager.update_task(self.current_detail_task):
+                print(f"タスク '{self.current_detail_task.title}' にコメントと実績を保存しました。")
+                # 詳細パネルの表示を更新
+                self.display_task_detail(self.current_detail_task)
+                # タスクリストの表示も更新が必要な場合がある（例: 実績時間列を追加した場合など）
+                self.update_task_list()
+            else:
+                QMessageBox.warning(self, "エラー", "コメントと実績の保存に失敗しました。")
+        else:
+            QMessageBox.information(self, "情報", "コメントまたは実績時間を入力してください。")
 
-            # 保存したことをユーザーにフィードバック（任意）
-            # print(f"実績を保存しました: 時間={task.actual_time}, 開始={task.actual_start_date}, 終了={task.actual_end_date}")
-
-        except IndexError:
-            print(f"エラー: コメント/実績保存のためのインデックス {task_index} が不正です。")
-        except AttributeError as e:
-            print(f"エラー: 必要な属性またはウィジェットが見つかりません: {e}")
 
     def add_project(self):
-        """新しいプロジェクトを追加する"""
-        project_name, ok = QInputDialog.getText(
-            self, '新しいプロジェクト',
-            'プロジェクト名を入力してください:'
-        )
+        """新しいプロジェクトを追加するダイアログを表示する"""
+        project_name, ok = QInputDialog.getText(self, 'プロジェクト追加', '新しいプロジェクト名を入力してください:')
         if ok and project_name:
             project_name = project_name.strip()
             if project_name and project_name not in self.projects:
                 self.projects.append(project_name)
-                self.update_project_list() # サイドバーのリストを更新
+                self.projects.sort() # プロジェクトリストをソート
+                self.update_project_list() # UIを更新
+                QMessageBox.information(self, "成功", f"プロジェクト '{project_name}' が追加されました。")
             elif project_name in self.projects:
-                 QMessageBox.information(self, "情報", f"プロジェクト '{project_name}' は既に存在します。")
-            elif not project_name:
-                 QMessageBox.warning(self, "入力エラー", "プロジェクト名は空にできません。")
+                QMessageBox.warning(self, "警告", f"プロジェクト '{project_name}' は既に存在します。")
+
 
     def update_project_list(self):
-        """サイドバーのプロジェクトリストを更新する"""
+        """プロジェクトリストUIを更新する"""
         self.project_list.clear()
-        # 'なし' や空文字列を除外してソート
-        valid_projects = sorted([p for p in self.projects if p])
-        self.project_list.addItems(valid_projects)
+        # 「すべてのタスク」フィルタを追加
+        all_tasks_item = QListWidgetItem('🗃️ すべてのタスク')
+        self.project_list.addItem(all_tasks_item)
 
-    def add_sample_tasks(self):
-        """サンプルタスクを追加する (テスト用)"""
-        # 日付フォーマット: YYYY/MM/DD
-        today_dt = datetime.now()
-        today = today_dt.strftime("%Y/%m/%d")
-        yesterday = (today_dt - timedelta(days=1)).strftime("%Y/%m/%d")
-        tomorrow = (today_dt + timedelta(days=1)).strftime("%Y/%m/%d")
-        next_week_dt = today_dt + timedelta(days=7)
-        next_week = next_week_dt.strftime("%Y/%m/%d")
-        past_date_dt = today_dt - timedelta(days=2)
-        past_date = past_date_dt.strftime("%Y/%m/%d")
-        past_date_start = (past_date_dt - timedelta(days=3)).strftime("%Y/%m/%d") # 例: 過去の開始日
+        for project in self.projects:
+            item = QListWidgetItem(f'📂 {project}')
+            self.project_list.addItem(item)
+        print("プロジェクトリストUIを更新しました。")
 
-        # 今日期限のタスク (開始日、時間、実績期間も追加)
-        self.tasks.append(Task(title='重要な会議の資料を準備する', due_date=today, start_date=yesterday, repeat=None,
-                               description='経営会議用のプレゼン資料を作成し、上司にレビューを依頼する', status='進行中', project='ビジネス',
-                               estimated_time=3.0, actual_time=1.5, actual_start_date=yesterday, actual_end_date=today))
-        self.tasks.append(Task(title='週次レポートを提出する', due_date=today, start_date=today, repeat='weekly',
-                               description='先週の進捗状況をまとめたレポートを部門長に提出する', status='完了', project='レポート作業',
-                               estimated_time=2.0, actual_time=2.5, actual_start_date=today, actual_end_date=today))
 
-        # 明日期限のタスク
-        self.tasks.append(Task(title='クライアントとの打ち合わせ', due_date=tomorrow, start_date=tomorrow, repeat=None,
-                               description='新規プロジェクトの提案について議論する', status='未着手', project='クライアント対応',
-                               estimated_time=1.5)) # 実績はまだない
-
-        # 1週間以内のタスク
-        self.tasks.append(Task(title='月次予算の策定', due_date=next_week, start_date=today, repeat='monthly',
-                               description='来月の部門予算を確定させる', status='未着手', project='財務',
-                               estimated_time=8.0))
-        self.tasks.append(Task(title='チームビルディング活動', due_date=next_week, start_date=tomorrow, repeat=None,
-                               description='チームの結束力を高めるためのアクティビティを計画する', status='未着手', project='チーム管理',
-                               estimated_time=4.0))
-
-        # すでに過ぎた期限のタスク
-        self.tasks.append(Task(title='バグ修正を完了する', due_date=past_date, start_date=past_date_start, repeat=None,
-                               description='先週のリリースで発見された重大なバグの修正', status='進行中', project='開発',
-                               estimated_time=5.0, actual_time=6.0, actual_start_date=past_date_start, actual_end_date=None)) # まだ完了していない
-
-        # プロジェクトリストを更新
-        for task in self.tasks:
-            if task.project and task.project not in self.projects:
-                self.projects.append(task.project)
-
-    # --- フィルターメソッド ---
     def filter_today_tasks(self):
+        """今日のタスクでフィルタリングする"""
         self.current_filter = '今日のタスク'
         self.update_task_list()
-        self.project_list.clearSelection()
+
 
     def filter_all_tasks(self):
+        """すべてのタスクを表示するフィルタを適用する"""
         self.current_filter = 'すべてのタスク'
         self.update_task_list()
-        self.project_list.clearSelection()
 
     def filter_incomplete_tasks(self):
+        """未完了タスクでフィルタリングする"""
         self.current_filter = '未完了タスク'
         self.update_task_list()
-        self.project_list.clearSelection()
 
     def filter_completed_tasks(self):
+        """完了したタスクでフィルタリングする"""
         self.current_filter = '完了したタスク'
         self.update_task_list()
-        self.project_list.clearSelection()
+
 
     def filter_by_project(self, item):
-        project = item.text()
-        self.current_filter = f'プロジェクト:{project}'
+        """選択されたプロジェクトでフィルタリングする"""
+        project_text = item.text()
+        if project_text == '🗃️ すべてのタスク':
+            self.current_filter = 'すべてのタスク'
+        else:
+            self.current_filter = f'プロジェクト: {project_text.replace("📂 ", "").strip()}'
         self.update_task_list()
-        # ナビゲーションボタンの選択をクリア
-        for button in self.nav_buttons.values():
-             button.setStyleSheet("") # スタイルをリセット
+
 
     def get_today_tasks(self):
-        """今日が期限または期限切れの未完了タスクを取得"""
-        today = datetime.now().strftime("%Y/%m/%d")
-        return [
-            task for task in self.tasks
-            if not task.completed and task.due_date <= today
-        ]
+        """今日のタスクリストを取得する"""
+        today = date.today()
+        today_tasks = []
+        for task in self.tasks:
+            # 期限日が今日以前で未完了のタスク
+            if task.due_date and not task.completed:
+                # datetime型の場合
+                if isinstance(task.due_date, (datetime, date)):
+                    if task.due_date.date() <= today:
+                        today_tasks.append(task)
+                # 文字列型の場合、日付文字列として解釈を試みる
+                elif isinstance(task.due_date, str):
+                    try:
+                        # YYYY/MM/DD形式を想定
+                        due_date_obj = datetime.strptime(task.due_date, '%Y/%m/%d').date()
+                        if due_date_obj <= today:
+                            today_tasks.append(task)
+                    except ValueError:
+                        # 日付解析に失敗した場合は警告を出して続行
+                        print(f"警告: タスク '{task.title}' の期限日 '{task.due_date}' をdatetime型に変換できません。")
+            
+            # 繰り返し設定があり、次回の繰り返し日が今日以前のタスク
+            elif task.repeat and not task.completed:
+                next_due_date = task.get_next_repeat_date()
+                if next_due_date:
+                    # next_due_dateもdatetime型か文字列型の可能性があるため同様に処理
+                    if isinstance(next_due_date, (datetime, date)):
+                        if next_due_date.date() <= today:
+                            today_tasks.append(task)
+                    elif isinstance(next_due_date, str):
+                        try:
+                            next_due_obj = datetime.strptime(next_due_date, '%Y/%m/%d').date()
+                            if next_due_obj <= today:
+                                today_tasks.append(task)
+                        except ValueError:
+                            print(f"警告: タスク '{task.title}' の次回期限日 '{next_due_date}' をdatetime型に変換できません。")
+                    
+        return today_tasks
 
-    # --- カレンダービュー (変更なし、ただし表示を少し調整) ---
-    def show_calendar_view(self):
-        calendar_dialog = QDialog(self)
-        calendar_dialog.setWindowTitle('カレンダービュー')
-        calendar_dialog.setMinimumSize(600, 500) # サイズ調整
+    def show_task_context_menu(self, position):
+        """タスクリスト上での右クリックメニューを表示する"""
+        menu = QMenu()
 
-        layout = QVBoxLayout(calendar_dialog)
-        calendar = QCalendarWidget()
-        layout.addWidget(calendar)
+        # 選択されている行を取得
+        selected_rows = self.task_list.selectionModel().selectedRows()
 
-        date_task_list = QListWidget()
-        date_label = QLabel('日付を選択してください')
+        if len(selected_rows) > 0:
+            # 1件以上選択されている場合のアクション
+            if len(selected_rows) == 1:
+                # 1件のみ選択されている場合
+                edit_action = QAction("編集", self)
+                edit_action.triggered.connect(self.edit_task)
+                menu.addAction(edit_action)
 
-        def date_clicked(date):
-            selected_date = date.toString('yyyy/MM/dd')
-            date_label.setText(f'🗓️ {selected_date} のタスク:') # 絵文字追加
+                status_action = QAction("状態変更...", self)
+                status_action.triggered.connect(self.change_selected_task_status)
+                menu.addAction(status_action)
 
-            date_tasks = [task for task in self.tasks if task.due_date == selected_date]
-            date_tasks.sort(key=lambda x: (x.completed, x.title))
+                menu.addSeparator()
 
-            date_task_list.clear()
-            if date_tasks:
-                 for task in date_tasks:
-                      status_icon = "✅" if task.completed else "☐" # アイコン変更
-                      item_text = f"{status_icon} [{task.status}] {task.title}" # 状態も表示
-                      item = QListWidgetItem(item_text)
-                      if task.completed:
-                          item.setForeground(QColor(150, 150, 150))
-                      date_task_list.addItem(item)
+            # 複数選択時も含めて追加する削除アクション
+            if len(selected_rows) == 1:
+                delete_action = QAction("削除", self)
+                delete_action.triggered.connect(self.delete_task)
             else:
-                 date_task_list.addItem("この日のタスクはありません。")
+                delete_action = QAction(f"選択した {len(selected_rows)} 件のタスクを削除", self)
+                delete_action.triggered.connect(self.delete_multiple_tasks)
 
-        calendar.clicked.connect(date_clicked)
-        layout.addWidget(date_label)
-        layout.addWidget(date_task_list)
-        close_button = QPushButton('閉じる')
-        close_button.clicked.connect(calendar_dialog.accept)
-        layout.addWidget(close_button)
-        calendar_dialog.exec_()
+            menu.addAction(delete_action)
+
+        # 右クリックされた位置にメニューを表示
+        if not menu.isEmpty():
+            menu.exec_(self.task_list.viewport().mapToGlobal(position))
+
+    def show_project_context_menu(self, position):
+        """プロジェクトリスト上での右クリックメニューを表示する"""
+        item = self.project_list.itemAt(position)
+        if item:
+            menu = QMenu()
+
+            # プロジェクト名を取得
+            project_name = item.text().replace('📂 ', '').strip() # アイテムテキストからアイコンを除去
+
+            # 「すべてのタスク」はリネーム・削除不可
+            if project_name != 'すべてのタスク':
+                # アクションの作成
+                rename_action = QAction(f"プロジェクト '{project_name}' をリネーム", self)
+                # ラムダ式を使って引数を渡す
+                rename_action.triggered.connect(lambda: self.rename_project(item))
+
+                delete_action = QAction(f"プロジェクト '{project_name}' を削除", self)
+                # ラムダ式を使って引数を渡す
+                delete_action.triggered.connect(lambda: self.delete_project(item))
+
+                # アクションをメニューに追加
+                menu.addAction(rename_action)
+                menu.addAction(delete_action)
+
+            # メニューを表示
+            if not menu.isEmpty():
+                 menu.exec_(self.project_list.mapToGlobal(position))
+
+
+    def rename_project(self, item):
+        """プロジェクトをリネームする"""
+        old_project_name = item.text().replace('📂 ', '').strip()
+        if old_project_name == 'すべてのタスク':
+             return # 「すべてのタスク」はリネーム不可
+
+        new_project_name, ok = QInputDialog.getText(
+            self, 'プロジェクトのリネーム', f"プロジェクト '{old_project_name}' の新しい名前を入力してください:",
+            QLineEdit.Normal, old_project_name
+        )
+
+        if ok and new_project_name and new_project_name.strip() != old_project_name:
+            new_project_name = new_project_name.strip()
+            if new_project_name in self.projects:
+                QMessageBox.warning(self, "警告", f"プロジェクト '{new_project_name}' は既に存在します。")
+                return
+
+            # データベース内のタスクのプロジェクト名を更新
+            updated_count = db_manager.rename_project(old_project_name, new_project_name)
+
+            if updated_count >= 0: # 0件でも成功とみなす
+                print(f"プロジェクト '{old_project_name}' を '{new_project_name}' にリネームしました。")
+                # メモリ上のタスクリストを更新
+                for task in self.tasks:
+                    if task.project == old_project_name:
+                        task.project = new_project_name
+
+                # プロジェクトリストを更新
+                try:
+                    self.projects.remove(old_project_name)
+                except ValueError:
+                    pass # 既にリストにない場合は何もしない
+                if new_project_name: # 新しいプロジェクト名が空でない場合のみ追加
+                    self.projects.append(new_project_name)
+                self.projects.sort()
+
+                # UIを更新
+                self.update_project_list()
+                self.update_task_list() # タスクリストも更新して表示を反映
+                QMessageBox.information(self, "成功", f"プロジェクト '{old_project_name}' は '{new_project_name}' にリネームされました。")
+            else:
+                QMessageBox.warning(self, "エラー", f"プロジェクト '{old_project_name}' のリネームに失敗しました。")
+
+
+    def delete_project(self, item):
+        """プロジェクトを削除する"""
+        project_name = item.text().replace('📂 ', '').strip()
+        if project_name == 'すべてのタスク':
+             return # 「すべてのタスク」は削除不可
+
+        # このプロジェクトに属するタスクがあるか確認
+        tasks_in_project = [task for task in self.tasks if task.project == project_name]
+        if tasks_in_project:
+            reply = QMessageBox.question(
+                self, 'プロジェクト削除の確認',
+                f"プロジェクト '{project_name}' には {len(tasks_in_project)} 件のタスクがあります。\nプロジェクトとそれに属するすべてのタスクを削除しますか？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+        else:
+             reply = QMessageBox.question(
+                self, 'プロジェクト削除の確認',
+                f"プロジェクト '{project_name}' を削除しますか？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+            )
+
+
+        if reply == QMessageBox.Yes:
+            # データベースからプロジェクトに属するタスクを削除
+            deleted_count = db_manager.delete_tasks_by_project(project_name)
+
+            if deleted_count >= 0: # 0件でも成功とみなす
+                print(f"プロジェクト '{project_name}' とそれに属する {deleted_count} 件のタスクを削除しました。")
+                # メモリ上のタスクリストから削除
+                self.tasks = [task for task in self.tasks if task.project != project_name]
+
+                # プロジェクトリストから削除
+                try:
+                    self.projects.remove(project_name)
+                    self.update_project_list() # プロジェクトリストUIを更新
+                except ValueError:
+                    pass # 既にリストにない場合は何もしない
+
+                self.update_task_list() # タスクリストUIを更新
+
+                QMessageBox.information(self, "成功", f"プロジェクト '{project_name}' が削除されました。")
+            else:
+                QMessageBox.warning(self, "エラー", f"プロジェクト '{project_name}' の削除に失敗しました。")
+
+
+    def delete_multiple_tasks(self):
+        """複数選択されたタスクをまとめて削除する"""
+        selected_rows = self.task_list.selectionModel().selectedRows()
+
+        if not selected_rows:
+            return
+
+        # 選択されたタスクの情報収集
+        selected_tasks = []
+        task_indices = []
+
+        for index in selected_rows:
+            row = index.row()
+            title_item = self.task_list.item(row, 1)
+            if title_item:
+                task_index = title_item.data(Qt.UserRole)
+                if task_index is not None and 0 <= task_index < len(self.tasks):
+                    selected_tasks.append(self.tasks[task_index])
+                    task_indices.append(task_index)
+
+        if not selected_tasks:
+            return
+
+        # 削除確認ダイアログ
+        tasks_info = "\n".join([f"- {task.title}" for task in selected_tasks[:10]])
+        if len(selected_tasks) > 10:
+            tasks_info += f"\n...他 {len(selected_tasks) - 10} 件"
+
+        reply = QMessageBox.question(
+            self, '一括削除の確認',
+            f"選択された {len(selected_tasks)} 件のタスクを削除しますか？\n\n{tasks_info}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+
+        if reply == QMessageBox.Yes:
+            # プロジェクトの更新チェック用のセット
+            projects_to_check = {task.project for task in selected_tasks if task.project}
+
+            # 削除処理
+            deleted_count = 0
+            failed_count = 0
+
+            # インデックスは大きい順に処理（小さい順だとインデックスがズレる）
+            for task_index in sorted(task_indices, reverse=True):
+                task = self.tasks[task_index]
+
+                if hasattr(task, 'db_id') and task.db_id is not None:
+                    if db_manager.delete_task(task.db_id):
+                        # DBから削除成功した場合、メモリからも削除
+                        del self.tasks[task_index]
+                        deleted_count += 1
+                    else:
+                        failed_count += 1
+                else:
+                    failed_count += 1
+
+            # プロジェクトリストの更新チェック
+            for project in projects_to_check:
+                 if project and not any(t.project == project for t in self.tasks):
+                      try:
+                           self.projects.remove(project)
+                      except ValueError: pass
+            self.update_project_list() # プロジェクトリストUIを更新
+
+            self.update_task_list() # タスクリストUIを更新
+
+            if failed_count == 0:
+                QMessageBox.information(self, "成功", f"{deleted_count} 件のタスクを削除しました。")
+            else:
+                QMessageBox.warning(self, "完了（一部失敗）", f"{deleted_count} 件のタスクを削除しましたが、{failed_count} 件の削除に失敗しました。")

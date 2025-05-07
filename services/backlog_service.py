@@ -3,6 +3,7 @@ import os
 import sys
 import importlib
 from typing import List, Dict
+from config import settings
 
 class BacklogService:
     """Backlog APIを扱うサービスクラス"""
@@ -11,7 +12,8 @@ class BacklogService:
     def get_project_list():
         """設定から有効なアカウントのリストを取得"""
         # settings.pyの読み込み
-        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        settings_path = os.path.join(current_dir, '../config/settings.py')
         
         if not os.path.exists(settings_path):
             raise ValueError("設定ファイル settings.py が見つかりません")
@@ -69,7 +71,6 @@ class BacklogService:
                 importlib.reload(sys.modules['settings'])
             else:
                 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                import settings
             
             # まず新しい形式を確認
             if hasattr(sys.modules['settings'], 'BACKLOG_CREDENTIALS') and \
@@ -94,7 +95,6 @@ class BacklogService:
                 importlib.reload(sys.modules['settings'])
             else:
                 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-                import settings
             
             # 新しい形式の設定を確認
             if hasattr(settings, 'BACKLOG_CREDENTIALS') and \
@@ -170,15 +170,22 @@ class BacklogService:
             page += 1
         
         # タスクの重要な情報のみ返す
-        processed_tasks = [{
-            'summary': task['summary'], 
-            'issueKey': task['issueKey'],
-            'status': task['status']['name'],
-            'description': task.get('description', ''),
-            'startDate': task.get('startDate', ''),
-            'dueDate': task.get('dueDate', ''),
-            'source_url': self.base_url  # タスクのソースURLを追加
-        } for task in all_tasks]
+        processed_tasks = []
+        for task in all_tasks:
+            project_info = task.get('project', {}) # プロジェクト情報を取得、なければ空辞書
+            processed_tasks.append({
+                'summary': task['summary'],
+                'issueKey': task['issueKey'],
+                'status': task['status']['name'],
+                'description': task.get('description', ''),
+                'startDate': task.get('startDate', ''),
+                'dueDate': task.get('dueDate', ''),
+                'projectId': project_info.get('id'), # プロジェクトIDを取得
+                'projectName': project_info.get('name'), # プロジェクト名を取得
+                'estimatedHours': task.get('estimatedHours'), # 予定時間を追加
+                'actualHours': task.get('actualHours'),       # 実績時間を追加
+                'source_url': self.base_url  # タスクのソースURLを追加
+            })
         
         return processed_tasks
 

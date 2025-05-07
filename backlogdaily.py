@@ -5,7 +5,7 @@ from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout,
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QColor
 
-from backlogServer import BacklogService
+from services.backlog_service import BacklogService
 
 
 class BacklogDailyReportApp:
@@ -204,104 +204,150 @@ class BacklogDailyReportApp:
         
     def generate_report(self, tasks):
         import datetime
-        
+        from collections import defaultdict # defaultdict をインポート
+
         today = datetime.datetime.now().strftime('%Y/%m/%d')
-        
-        report = "■本日の作業\n"
-        
-        backlog_tasks = []
-        local_tasks = []
-        
+
+        # プロジェクトごとにタスクをグループ化するための辞書
+        tasks_by_project = defaultdict(list)
+
         def format_date(date_str):
             if not date_str:
                 return ''
             try:
-                date_part = date_str.split('T')[0]
-                return date_part.replace('-', '/')
-            except Exception: #
+                # Replace '/' with '-' to handle YYYY/MM/DD format
+                date_str = date_str.replace('/', '-')
+                # Split by space to handle both formats: "YYYY-MM-DD" and "YYYY-MM-DD HH:MM:SS"
+                date_part = date_str.split(' ')[0]
+                # Then split by 'T' to handle ISO format "YYYY-MM-DDTHH:MM:SSZ"
+                date_part = date_part.split('T')[0]
+                # Keep the format as YYYY-MM-DD
+                return date_part
+            except Exception: # 予期せぬ形式の場合、元の文字列を返す
                 return date_str
-        
-        for task in tasks:           
+
+        # タスクをプロジェクトごとに分類
+        for task in tasks:
+            project_name = "未分類タスク" # デフォルトのプロジェクト名
+            task_info = {}
+
             if isinstance(task, dict):
-                # Backlogタスク - 期間と時間を取得
+                # Backlogタスク (services/backlog_service.py で取得したデータ)
+                # 'projectName' キーが存在するか確認し、なければデフォルト値を使用
+                project_name = task.get('projectName') or project_name
+                
+                # ステータスに基づいた実績期間を設定
+                status = task.get('status', '')
+                actual_start = ''
+                actual_end = ''
+                
+                # ステータスに基づいて実績日付を推定
+                if status in ['完了', '処理済み']: 
+                    # 完了タスクは開始日があれば使い、終了日は今日
+                    actual_start = task.get('startDate', '')
+                    actual_end = task.get('completedDate', '') or datetime.datetime.now().strftime('%Y-%m-%d')
+                elif status in ['進行中', '処理中']:
+                    # 進行中タスクは開始日があれば使い、終了日はなし
+                    actual_start = task.get('startDate', '') or datetime.datetime.now().strftime('%Y-%m-%d')
+                    actual_end = ''
+                
                 task_info = {
                     'title': task.get('summary', 'タイトルなし'),
                     'issue_key': task.get('issueKey', ''),
-                    'start_date': format_date(task.get('startDate', '')), # 予定開始日
-                    'due_date': format_date(task.get('dueDate', '')),     # 予定終了日(期限日)
-                    # Backlog APIから実績期間を取得する必要があるか確認。なければNone or ''
-                    'actual_start_date': format_date(task.get('actualStartDate', '')), # 仮。API仕様による
-                    'actual_end_date': format_date(task.get('actualEndDate', '')),     # 仮。API仕様による
-                    'progress': task.get('progress', '順調'),
-                    'comment': task.get('comment', ''),
-                    'estimated_time': float(task.get('estimatedHours', 0) or 0), # 予定時間
-                    'actual_time': float(task.get('actualHours', 0) or 0),       # 実績時間
+                    'start_date': format_date(task.get('startDate', '')),
+                    'due_date': format_date(task.get('dueDate', '')),
+                    # APIで直接提供されていない場合は、ステータスから推定した値を使用
+                    'actual_start_date': format_date(actual_start), 
+                    'actual_end_date': format_date(actual_end),
+                    'progress': status or '不明',
+                    'comment': task.get('description', ''),
+                    'estimated_time': float(task.get('estimatedHours', 0) or 0),
+                    'actual_time': float(task.get('actualHours', 0) or 0),
                     'source': 'backlog'
                 }
             else:
-                # Taskオブジェクトから期間と時間を取得 (属性が存在しない場合も考慮)
+                # ローカルタスク (Taskオブジェクト)
+                # Taskオブジェクトに 'project' 属性があると仮定し、なければデフォルト値を使用
+                project_name = getattr(task, 'project', project_name)
+                status = getattr(task, 'status', '')
+                
+                # ステータスに基づいて実績値を設定
+                actual_start = getattr(task, 'actual_start_date', '')
+                actual_end = getattr(task, 'actual_end_date', '')
+                
+                # 実績日付がない場合はステータスから推定
+                if not actual_start and status in ['進行中', '処理中', '完了', '処理済み']:
+                    actual_start = getattr(task, 'start_date', '') or datetime.datetime.now().strftime('%Y/%m/%d')
+                if not actual_end and status in ['完了', '処理済み']:
+                    actual_end = datetime.datetime.now().strftime('%Y/%m/%d')
+                
                 task_info = {
                     'title': getattr(task, 'title', 'タイトルなし'),
                     'issue_key': getattr(task, 'issue_key', ''),
-                    'start_date': getattr(task, 'start_date', ''), # 予定開始日
-                    'due_date': getattr(task, 'due_date', ''),     # 予定終了日(期限日)
-                    'actual_start_date': getattr(task, 'actual_start_date', ''), # 実績開始日
-                    'actual_end_date': getattr(task, 'actual_end_date', ''),     # 実績終了日
-                    'progress': getattr(task, 'progress', '順調'),
+                    'start_date': format_date(getattr(task, 'start_date', '')),
+                    'due_date': format_date(getattr(task, 'due_date', '')),
+                    'actual_start_date': actual_start,
+                    'actual_end_date': actual_end,
+                    'progress': status or getattr(task, 'progress', '順調'),
                     'comment': getattr(task, 'comment', ''),
-                    'estimated_time': float(getattr(task, 'estimated_time', 0.0)), # 予定時間
-                    'actual_time': float(getattr(task, 'actual_time', 0.0)),       # 実績時間
+                    'estimated_time': float(getattr(task, 'estimated_time', 0.0)),
+                    'actual_time': float(getattr(task, 'actual_time', 0.0)),
                     'source': getattr(task, 'source', 'local').lower()
                 }
-            
-            if task_info['source'] == 'backlog':
-                backlog_tasks.append(task_info)
-            else:
-                local_tasks.append(task_info)
-        
-        if backlog_tasks:
-            for i, task in enumerate(backlog_tasks, 1):
+
+            # プロジェクト名がNoneや空文字列の場合も考慮
+            if not project_name:
+                project_name = "未分類タスク"
+
+            tasks_by_project[project_name].append(task_info)
+
+        # レポート生成
+        report = ""
+        # プロジェクト名でソート (例: "未分類タスク" を最後に持ってくるなど調整可能)
+        project_keys = sorted(tasks_by_project.keys(), key=lambda x: (x == "未分類タスク", x))
+
+
+        for project_name in project_keys:
+            report += f"■ {project_name}\n" # プロジェクト名をタイトルとして使用
+
+            project_tasks = tasks_by_project[project_name]
+
+            for i, task in enumerate(project_tasks, 1):
                 # 予定期間のフォーマット
                 planned_period = f"{task['start_date'] or '?'} ～ {task['due_date'] or '?'}"
                 # 実績期間のフォーマット
                 actual_period = f"{task['actual_start_date'] or '?'} ～ {task['actual_end_date'] or '?'}"
-                if actual_period == "? ～ ?":
-                    actual_period = "未設定" # 両方なければ未設定
+                if not task['actual_start_date'] and not task['actual_end_date']:
+                     # 実績開始日も終了日もなければ「未開始」または「未設定」
+                     actual_period = "未開始" if task['start_date'] else "未設定"
+                elif not task['actual_start_date']:
+                     # 実績終了日のみある場合（通常はないが念のため）
+                     actual_period = f"? ～ {task['actual_end_date']}"
+                elif not task['actual_end_date']:
+                     # 実績開始日のみある場合（進行中）
+                     actual_period = f"{task['actual_start_date']} ～ ?"
 
-                report += f"    {i}.{task['issue_key']} {task['title']}\n"
+
+                task_text = f"{task['title']}"
+                if task['issue_key']:
+                     task_text = f"{task['issue_key']} {task_text}"
+
+
+                report += f"    {i}. {task_text}\n" # 番号の後のドットの後にスペースを追加
                 report += f"　　　　進捗状況：{task['progress']}\n"
                 report += f"　　　　予定期間：{planned_period}\n"
-                report += f"　　　　実績期間：{actual_period}\n" # 実績期間を追加
-                report += f"　　　　予定時間：{task['estimated_time']:.1f} h\n" # 予定時間を追加
-                report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"   # 実績時間を追加
+                report += f"　　　　実績期間：{actual_period}\n"
+                report += f"　　　　予定時間：{task['estimated_time']:.1f} h\n"
+                report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"
+                # 遅れ要因は現状 '特になし' 固定。必要ならtask_infoから取得・判断するロジックを追加
                 report += f"　　　　遅れ要因：特になし\n"
-                report += f"　　　　コメント：{task['comment']}\n\n"
-        
-        report += "\n\n\n"
-        
-        
-        if local_tasks:
-            report += "●間接業務  \n"
-            for i, task in enumerate(local_tasks, 1):
-                # 予定期間のフォーマット
-                planned_period = f"{task['start_date'] or '?'} ～ {task['due_date'] or '?'}"
-                # 実績期間のフォーマット
-                actual_period = f"{task['actual_start_date'] or '?'} ～ {task['actual_end_date'] or '?'}"
-                if actual_period == "? ～ ?":
-                    actual_period = "未設定" # 両方なければ未設定
+                # コメントが空文字列やNoneの場合 '特になし' を表示
+                report += f"　　　　コメント：{task['comment'] or '特になし'}\n\n"
 
-                task_text = f"{task['title']}" if not task['issue_key'] else f"{task['issue_key']} {task['title']}"
+            report += "\n" # プロジェクト間のスペース
 
-                report += f"    {i}.{task_text}\n"
-                report += f"　　　　進捗状況：{task['progress']}\n"
-                report += f"　　　　予定期間：{planned_period}\n"
-                report += f"　　　　実績期間：{actual_period}\n" # 実績期間を追加
-                report += f"　　　　予定時間：{task['estimated_time']:.1f} h\n" # 予定時間を追加
-                report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"   # 実績時間を追加
-                report += f"　　　　遅れ要因：特になし\n"
-                report += f"　　　　コメント：{task['comment']}\n\n"
-        
-        return report
+        # レポート末尾の余分な改行を削除
+        return report.strip()
     
     def copy_to_clipboard(self):
         """レポートをクリップボードにコピー"""

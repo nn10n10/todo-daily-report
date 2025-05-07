@@ -70,3 +70,63 @@ class Task:
             return f"🔄 {text}" # 画像に合わせてアイコンを追加
         else:
             return "-" # 画像に合わせてハイフン
+
+    def get_next_repeat_date(self):
+        """繰り返し設定に基づいて次回の予定日を計算する
+        
+        Returns:
+            datetime: 次回の予定日。繰り返し設定がない場合はNoneを返す
+        """
+        from datetime import datetime, timedelta, date
+        
+        if not self.repeat or not self.due_date:
+            return None
+            
+        # due_dateが文字列の場合、datetime型に変換
+        if isinstance(self.due_date, str):
+            try:
+                base_date = datetime.strptime(self.due_date, '%Y/%m/%d')
+            except ValueError:
+                try:
+                    base_date = datetime.strptime(self.due_date, '%Y-%m-%d')
+                except ValueError:
+                    return None  # 正しく解析できない場合
+        elif isinstance(self.due_date, datetime):
+            base_date = self.due_date
+        elif isinstance(self.due_date, date):
+            base_date = datetime.combine(self.due_date, datetime.min.time())
+        else:
+            return None
+        
+        today = datetime.now()
+        
+        # 最初の期日を基準にする
+        next_date = base_date
+        
+        # 今日以降の次回日付を計算
+        while next_date < today:
+            if self.repeat == "daily":
+                next_date += timedelta(days=1)
+            elif self.repeat == "weekly":
+                next_date += timedelta(days=7)
+            elif self.repeat == "monthly":
+                # 月の加算は少し複雑
+                year = next_date.year
+                month = next_date.month + 1
+                
+                # 12月を超えた場合の処理
+                if month > 12:
+                    month = 1
+                    year += 1
+                    
+                # 日付が存在するかチェック (例: 1/31 -> 2/28など)
+                day = min(next_date.day, self._days_in_month(year, month))
+                
+                next_date = datetime(year, month, day)
+        
+        return next_date
+        
+    def _days_in_month(self, year, month):
+        """指定された年月の日数を返す"""
+        from calendar import monthrange
+        return monthrange(year, month)[1]
