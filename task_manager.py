@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, date
+from datetime import datetime, date
 import traceback # エラー追跡用
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -81,6 +81,9 @@ class TaskManager(QMainWindow):
         db_manager.init_db()
         # --- タスクをDBからロード ---
         self.load_tasks_from_db() # tasks と projects をロード
+
+        # 遅延タスクの状態をチェックし更新
+        self.check_and_update_delayed_tasks()
 
         self.setup_ui()
         self.update_task_list() # UIにロードしたタスクを表示
@@ -302,6 +305,38 @@ class TaskManager(QMainWindow):
         # setup_ui 内の update_project_list() 呼び出しは load 後に行われるため、
         # ここで明示的に呼ぶ必要はない。
 
+    def check_and_update_delayed_tasks(self):
+            """
+            今日日付が予定期間の終了日を超過しており、かつ未完了のタスクの状態を「遅延」に更新する。
+            """
+            today = date.today()
+            updated_count = 0
+            tasks_to_update_in_db = []
+
+            for task in self.tasks:
+                # 未完了かつ、完了以外のステータス（未着手、進行中など）であり、かつ遅延ではないタスクを対象とする
+                if not task.completed and task.status != '遅延':
+                    # due_date が datetime.date または datetime.datetime オブジェクトであることを確認
+                    if isinstance(task.due_date, (date, datetime)):
+                        # 日付部分のみを比較
+                        if task.due_date.date() < today:
+                            # 状態を「遅延」に更新
+                            task.status = '遅延'
+                            tasks_to_update_in_db.append(task)
+                            updated_count += 1
+                    # due_date が文字列の場合の処理（必要であれば追加）
+                    # 現在の load_tasks_from_db は datetime オブジェクトに変換しているため、ここでは不要と判断
+
+            # データベースをまとめて更新
+            if tasks_to_update_in_db:
+                print(f"遅延タスクを更新中: {len(tasks_to_update_in_db)}件")
+                for task in tasks_to_update_in_db:
+                    if not db_manager.update_task(task):
+                        print(f"警告: タスク '{task.title}' (ID: {task.db_id}) の遅延状態へのDB更新に失敗しました。")
+                print("遅延タスクの更新完了。")
+
+            return updated_count
+
     # 日報生成ツールを開く関数を更新
     def open_daily_report(self):
         """日報生成ツールを開く"""
@@ -500,14 +535,27 @@ class TaskManager(QMainWindow):
             self.filter_label.setText('✅ 完了したタスク')
         elif self.current_filter.startswith('プロジェクト:'):
             project_name = self.current_filter.replace('プロジェクト:', '').strip()
-            filtered_tasks = [task for task in self.tasks if task.project == project_name]
+            
+            filtered_tasks = []
+            for task in self.tasks:
+                if task.project == project_name:
+                    filtered_tasks.append(task)
+                    continue
+                
+                if task.project and task.project.lower() == project_name.lower():
+                    filtered_tasks.append(task)
+                    continue
+                
+                if task.project and ''.join(task.project.split()) == ''.join(project_name.split()):
+                    filtered_tasks.append(task)
+                    continue
+                            
             self.filter_label.setText(f'📂 プロジェクト: {project_name}')
         else: # すべてのタスク
             filtered_tasks = self.tasks
             self.filter_label.setText('🗃️ すべてのタスク')
 
-        # --- ソートロジック (変更あり) ---
-        # 期限日（昇順）、未完了優先、タイトル（昇順）でソート
+        # --- ソートロジック (変更)以下は同じ ---
         def sort_key(task):
             # 完了タスクは最後に表示
             completion_order = 1 if task.completed else 0
@@ -667,13 +715,19 @@ class TaskManager(QMainWindow):
 
         # 実績期間の表示と編集
         self.actual_start_date_edit.setDate(task.actual_start_date if task.actual_start_date else QDate.currentDate())
-        self.actual_end_date_edit.setDate(task.actual_end_date if task.actual_end_date else QDate.currentDate())
+        
+        # タスクが完了している場合のみ終了日を有効にする
+        if task.completed:
+            self.actual_end_date_edit.setEnabled(True)
+            self.actual_end_date_edit.setDate(task.actual_end_date if task.actual_end_date else QDate.currentDate())
+        else:
+            # 未完了タスクは終了日を無効にし、空にする
+            self.actual_end_date_edit.setEnabled(False)
+            self.actual_end_date_edit.setDate(QDate())
+        
         # 日付がNoneの場合は無効な日付を設定して表示をクリア
         if task.actual_start_date is None:
              self.actual_start_date_edit.setDate(QDate())
-        if task.actual_end_date is None:
-             self.actual_end_date_edit.setDate(QDate())
-
 
         self.detail_description.setText(task.description)
         # コメント表示
@@ -689,7 +743,6 @@ class TaskManager(QMainWindow):
         self.findChild(QPushButton, "add_comment_btn").setEnabled(True) # オブジェクト名でボタンを取得
         self.detail_actual_time_spin.setEnabled(True)
         self.actual_start_date_edit.setEnabled(True)
-        self.actual_end_date_edit.setEnabled(True)
 
         # 現在表示しているタスクを保持
         self.current_detail_task = task
@@ -837,7 +890,7 @@ class TaskManager(QMainWindow):
                 task_to_change = self.tasks[task_index]
 
                 # 状態選択ダイアログを表示
-                statuses = ['未着手', '進行中', '完了', '保留'] # 利用可能な状態リスト
+                statuses = ['未着手', '進行中', '完了', '保留', '遅延'] # 利用可能な状態リスト
                 current_status_index = statuses.index(task_to_change.status) if task_to_change.status in statuses else 0
 
                 new_status, ok = QInputDialog.getItem(
@@ -930,7 +983,12 @@ class TaskManager(QMainWindow):
 
         # QDateをdatetimeオブジェクトに変換 (無効な日付の場合はNone)
         actual_start_date = actual_start_date_q.toPyDate() if actual_start_date_q.isValid() else None
-        actual_end_date = actual_end_date_q.toPyDate() if actual_end_date_q.isValid() else None
+        
+        # タスクが完了している場合のみ終了日を設定、そうでなければNoneにする
+        if self.current_detail_task.completed and actual_end_date_q.isValid():
+            actual_end_date = actual_end_date_q.toPyDate()
+        else:
+            actual_end_date = None
 
         # コメントまたは実績時間のどちらかがあれば保存処理を行う
         if comment_text or actual_time > 0 or actual_start_date is not None or actual_end_date is not None:
@@ -1016,7 +1074,8 @@ class TaskManager(QMainWindow):
         if project_text == '🗃️ すべてのタスク':
             self.current_filter = 'すべてのタスク'
         else:
-            self.current_filter = f'プロジェクト: {project_text.replace("📂 ", "").strip()}'
+            project_name = project_text.replace('📂 ', '').strip()
+            self.current_filter = f'プロジェクト: {project_name}'
         self.update_task_list()
 
 
@@ -1024,40 +1083,94 @@ class TaskManager(QMainWindow):
         """今日のタスクリストを取得する"""
         today = date.today()
         today_tasks = []
+        
+        # 今日完了したタスクを確認するための日付文字列
+        today_str = today.strftime('%Y/%m/%d')
+        
         for task in self.tasks:
-            # 期限日が今日以前で未完了のタスク
+            # 1. 期限日が今日以前の未完了タスク
             if task.due_date and not task.completed:
-                # datetime型の場合
                 if isinstance(task.due_date, (datetime, date)):
                     if task.due_date.date() <= today:
                         today_tasks.append(task)
-                # 文字列型の場合、日付文字列として解釈を試みる
+                        continue
                 elif isinstance(task.due_date, str):
                     try:
-                        # YYYY/MM/DD形式を想定
                         due_date_obj = datetime.strptime(task.due_date, '%Y/%m/%d').date()
                         if due_date_obj <= today:
                             today_tasks.append(task)
+                            continue
                     except ValueError:
-                        # 日付解析に失敗した場合は警告を出して続行
                         print(f"警告: タスク '{task.title}' の期限日 '{task.due_date}' をdatetime型に変換できません。")
             
-            # 繰り返し設定があり、次回の繰り返し日が今日以前のタスク
+            # 2. 繰り返し設定があり、次回の繰り返し日が今日以前のタスク
             elif task.repeat and not task.completed:
                 next_due_date = task.get_next_repeat_date()
                 if next_due_date:
-                    # next_due_dateもdatetime型か文字列型の可能性があるため同様に処理
                     if isinstance(next_due_date, (datetime, date)):
                         if next_due_date.date() <= today:
                             today_tasks.append(task)
+                            continue
                     elif isinstance(next_due_date, str):
                         try:
                             next_due_obj = datetime.strptime(next_due_date, '%Y/%m/%d').date()
                             if next_due_obj <= today:
                                 today_tasks.append(task)
+                                continue
                         except ValueError:
                             print(f"警告: タスク '{task.title}' の次回期限日 '{next_due_date}' をdatetime型に変換できません。")
-                    
+            
+            # 3. 今日の日付が予定期間内（開始日～期限日）にある場合
+            if task.start_date and task.due_date:
+                start_date_obj = None
+                due_date_obj = None
+                
+                # 開始日を datetime オブジェクトに変換
+                if isinstance(task.start_date, (datetime, date)):
+                    start_date_obj = task.start_date.date() if isinstance(task.start_date, datetime) else task.start_date
+                elif isinstance(task.start_date, str):
+                    try:
+                        start_date_obj = datetime.strptime(task.start_date, '%Y/%m/%d').date()
+                    except ValueError:
+                        pass  # 変換できない場合はスキップ
+                
+                # 期限日を datetime オブジェクトに変換
+                if isinstance(task.due_date, (datetime, date)):
+                    due_date_obj = task.due_date.date() if isinstance(task.due_date, datetime) else task.due_date
+                elif isinstance(task.due_date, str):
+                    try:
+                        due_date_obj = datetime.strptime(task.due_date, '%Y/%m/%d').date()
+                    except ValueError:
+                        pass  # 変換できない場合はスキップ
+                
+                # 開始日と期限日の両方が有効で、今日がその期間内にある場合
+                if start_date_obj and due_date_obj:
+                    if start_date_obj <= today <= due_date_obj:
+                        today_tasks.append(task)
+                        continue
+            
+            # 4. 今日完了したタスク
+            if task.completed:
+                # 実績終了日がある場合、それが今日かチェック
+                if task.actual_end_date:
+                    if isinstance(task.actual_end_date, (datetime, date)):
+                        if task.actual_end_date.date() == today:
+                            today_tasks.append(task)
+                            continue
+                    elif isinstance(task.actual_end_date, str):
+                        if task.actual_end_date.startswith(today_str):
+                            today_tasks.append(task)
+                            continue
+                
+                # 最新のコメントが今日付けのものがあるか確認
+                if task.comments:
+                    latest_comment = task.comments[-1]
+                    if isinstance(latest_comment, dict) and 'timestamp' in latest_comment:
+                        timestamp = latest_comment['timestamp']
+                        if isinstance(timestamp, datetime) and timestamp.date() == today:
+                            today_tasks.append(task)
+                            continue
+        
         return today_tasks
 
     def show_task_context_menu(self, position):

@@ -215,16 +215,25 @@ class BacklogDailyReportApp:
             if not date_str:
                 return ''
             try:
-                # Replace '/' with '-' to handle YYYY/MM/DD format
+                # Handle datetime objects by converting to string
+                if hasattr(date_str, 'strftime'):
+                    return date_str.strftime('%Y-%m-%d')
+                
+                # First, standardize the format by replacing '/' with '-'
                 date_str = date_str.replace('/', '-')
-                # Split by space to handle both formats: "YYYY-MM-DD" and "YYYY-MM-DD HH:MM:SS"
-                date_part = date_str.split(' ')[0]
-                # Then split by 'T' to handle ISO format "YYYY-MM-DDTHH:MM:SSZ"
-                date_part = date_part.split('T')[0]
-                # Keep the format as YYYY-MM-DD
-                return date_part
-            except Exception: # 予期せぬ形式の場合、元の文字列を返す
+                
+                # Handle timestamps with time component (like "2025-05-07 00:00:00")
+                if ' ' in date_str:
+                    date_str = date_str.split(' ')[0]
+                
+                # Handle ISO format (like "2025-05-07T00:00:00Z")
+                if 'T' in date_str:
+                    date_str = date_str.split('T')[0]
+                
+                # Now we should have just YYYY-MM-DD
                 return date_str
+            except Exception:
+                return str(date_str)
 
         # タスクをプロジェクトごとに分類
         for task in tasks:
@@ -277,17 +286,17 @@ class BacklogDailyReportApp:
                 
                 # 実績日付がない場合はステータスから推定
                 if not actual_start and status in ['進行中', '処理中', '完了', '処理済み']:
-                    actual_start = getattr(task, 'start_date', '') or datetime.datetime.now().strftime('%Y/%m/%d')
+                    actual_start = getattr(task, 'start_date', '') or datetime.datetime.now().strftime('%Y-%m-%d')
                 if not actual_end and status in ['完了', '処理済み']:
-                    actual_end = datetime.datetime.now().strftime('%Y/%m/%d')
+                    actual_end = datetime.datetime.now().strftime('%Y-%m-%d')
                 
                 task_info = {
                     'title': getattr(task, 'title', 'タイトルなし'),
                     'issue_key': getattr(task, 'issue_key', ''),
                     'start_date': format_date(getattr(task, 'start_date', '')),
                     'due_date': format_date(getattr(task, 'due_date', '')),
-                    'actual_start_date': actual_start,
-                    'actual_end_date': actual_end,
+                    'actual_start_date': format_date(actual_start),
+                    'actual_end_date': format_date(actual_end),
                     'progress': status or getattr(task, 'progress', '順調'),
                     'comment': getattr(task, 'comment', ''),
                     'estimated_time': float(getattr(task, 'estimated_time', 0.0)),
@@ -308,36 +317,40 @@ class BacklogDailyReportApp:
 
 
         for project_name in project_keys:
-            report += f"■ {project_name}\n" # プロジェクト名をタイトルとして使用
+            report += f"● {project_name}\n" # プロジェクト名をタイトルとして使用
 
             project_tasks = tasks_by_project[project_name]
 
             for i, task in enumerate(project_tasks, 1):
-                # 予定期間のフォーマット
-                planned_period = f"{task['start_date'] or '?'} ～ {task['due_date'] or '?'}"
-                # 実績期間のフォーマット
-                actual_period = f"{task['actual_start_date'] or '?'} ～ {task['actual_end_date'] or '?'}"
-                if not task['actual_start_date'] and not task['actual_end_date']:
-                     # 実績開始日も終了日もなければ「未開始」または「未設定」
-                     actual_period = "未開始" if task['start_date'] else "未設定"
-                elif not task['actual_start_date']:
-                     # 実績終了日のみある場合（通常はないが念のため）
-                     actual_period = f"? ～ {task['actual_end_date']}"
-                elif not task['actual_end_date']:
-                     # 実績開始日のみある場合（進行中）
-                     actual_period = f"{task['actual_start_date']} ～ ?"
-
+                # 予定期間のフォーマット (確実に format_date を通す)
+                start_date = task['start_date'] if task['start_date'] else '?'
+                due_date = task['due_date'] if task['due_date'] else '?'
+                planned_period = f"{start_date} ～ {due_date}"
+                
+                # 実績期間のフォーマット (確実に format_date を通す)
+                actual_start = task['actual_start_date'] if task['actual_start_date'] else ''
+                actual_end = task['actual_end_date'] if task['actual_end_date'] else ''
+                
+                if not actual_start and not actual_end:
+                    # 実績開始日も終了日もなければ「未開始」または「未設定」
+                    actual_period = "未開始" if task['start_date'] else "未設定"
+                elif not actual_start:
+                    # 実績終了日のみある場合（通常はないが念のため）
+                    actual_period = f"? ～ {actual_end}"
+                elif not actual_end:
+                    # 実績開始日のみある場合（進行中）
+                    actual_period = f"{actual_start} ～ ?"
+                else:
+                    actual_period = f"{actual_start} ～ {actual_end}"
 
                 task_text = f"{task['title']}"
                 if task['issue_key']:
                      task_text = f"{task['issue_key']} {task_text}"
 
-
                 report += f"    {i}. {task_text}\n" # 番号の後のドットの後にスペースを追加
                 report += f"　　　　進捗状況：{task['progress']}\n"
                 report += f"　　　　予定期間：{planned_period}\n"
                 report += f"　　　　実績期間：{actual_period}\n"
-                report += f"　　　　予定時間：{task['estimated_time']:.1f} h\n"
                 report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"
                 # 遅れ要因は現状 '特になし' 固定。必要ならtask_infoから取得・判断するロジックを追加
                 report += f"　　　　遅れ要因：特になし\n"

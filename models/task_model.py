@@ -14,8 +14,8 @@ class Task:
         self.start_date = start_date if start_date else due_date # 開始日がなければ終了日と同じにする
         self.repeat = repeat  # None, "daily", "weekly", "monthly"
         self.description = description
-        # status: "未着手", "進行中", "完了"
-        if status not in ["未着手", "進行中", "完了"]:
+        # status: "未着手", "進行中", "完了", "遅延" を追加
+        if status not in ["未着手", "進行中", "完了", "遅延"]:
             print(f"警告: 不正なステータス '{status}' が指定されました。'未着手' に設定します。")
             self.status = "未着手"
         else:
