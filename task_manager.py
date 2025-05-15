@@ -625,14 +625,26 @@ class TaskManager(QMainWindow):
                     item = self.task_list.item(row, col)
                     if item:
                         item.setForeground(QColor(150, 150, 150)) # 灰色に設定
-                    # チェックボックスウィジェットは個別にスタイル設定が必要ならここに追加
-
+                    # チェックボックスウィジェットは個別にスタイル設定が必要ならここに追加        # 現在表示しているタスクを記憶
+        current_task = self.current_detail_task
+        
         # 選択状態をクリア
         self.task_list.clearSelection()
-        # 詳細パネルをクリア
-        self.clear_detail_panel()
+        
+        # 詳細パネルをクリア (current_task が None のときのみ)
+        if not current_task:
+            self.clear_detail_panel()
+            
         self._checkbox_connections.clear() # 辞書をクリア
         print("タスクリストUIを更新しました。")
+        
+        # 現在表示しているタスクがあれば詳細パネルを再表示
+        if current_task:
+            # データベースから最新状態を取得するため、同じIDのタスクを探す
+            for task in self.tasks:
+                if hasattr(task, 'db_id') and hasattr(current_task, 'db_id') and task.db_id == current_task.db_id:
+                    self.display_task_detail(task)
+                    break
 
 
     def handle_checkbox_change(self, state, row, task_index):
@@ -1004,15 +1016,15 @@ class TaskManager(QMainWindow):
             # 実績時間と実績期間を更新
             self.current_detail_task.actual_time = actual_time
             self.current_detail_task.actual_start_date = actual_start_date
-            self.current_detail_task.actual_end_date = actual_end_date
-
-            # データベースを更新
+            self.current_detail_task.actual_end_date = actual_end_date            # データベースを更新
             if db_manager.update_task(self.current_detail_task):
                 print(f"タスク '{self.current_detail_task.title}' にコメントと実績を保存しました。")
-                # 詳細パネルの表示を更新
-                self.display_task_detail(self.current_detail_task)
-                # タスクリストの表示も更新が必要な場合がある（例: 実績時間列を追加した場合など）
+                
+                # タスクリストの表示を更新
                 self.update_task_list()
+                
+                # 詳細パネルの表示を更新 (update_task_list 後に実行)
+                self.display_task_detail(self.current_detail_task)
             else:
                 QMessageBox.warning(self, "エラー", "コメントと実績の保存に失敗しました。")
         else:
