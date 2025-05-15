@@ -2,7 +2,7 @@ from PyQt5.QtWidgets import (
     QDialog, QLineEdit, QFormLayout, QDateEdit, QComboBox, QTextEdit,
     QPushButton, QHBoxLayout, QLabel, QDoubleSpinBox
 )
-from PyQt5.QtCore import QDate
+from PyQt5.QtCore import QDate, Qt
 
 # --- AddTaskDialog ---
 class AddTaskDialog(QDialog):
@@ -13,11 +13,34 @@ class AddTaskDialog(QDialog):
         self.projects = projects or []
         self.setup_ui()
 
+    def keyPressEvent(self, event):
+        # Enter キーが押された場合、通常のキーイベント処理を行わず、accept() を呼び出す
+        if event.key() == Qt.Key_Return or event.key() == Qt.Key_Enter:
+            # Shift キーが同時に押されている場合は通常の改行動作を許可
+            if event.modifiers() & Qt.ShiftModifier and isinstance(self.focusWidget(), QTextEdit):
+                super().keyPressEvent(event)
+            else:
+                # タイトルが入力されているか確認
+                if not self.title_edit.text().strip():
+                    # タイトルが空の場合は、タイトル入力欄にフォーカスを移動
+                    self.title_edit.setFocus()
+                    # タイトル欄を強調表示
+                    self.title_edit.setStyleSheet("background-color: #ffcccc;")
+                    return
+                # フォームを確定
+                self.accept()
+        else:
+            # その他のキーイベントは通常処理
+            super().keyPressEvent(event)
+
     def setup_ui(self):
         layout = QFormLayout(self)
 
         self.title_edit = QLineEdit()
         layout.addRow('タイトル*:', self.title_edit) # 必須マーク
+        
+        # タイトル入力フィールドで Enter キーが押されたときのイベント処理
+        self.title_edit.textChanged.connect(self.reset_title_style)
 
         # --- 予定期間 ---
         period_layout = QHBoxLayout()
@@ -69,6 +92,21 @@ class AddTaskDialog(QDialog):
         button_layout.addWidget(self.cancel_button)
         button_layout.addWidget(self.add_button)
         layout.addRow('', button_layout)
+
+    def reset_title_style(self):
+        """タイトル入力欄のスタイルをリセット"""
+        self.title_edit.setStyleSheet("")
+
+    def accept(self):
+        """OKボタンが押されたとき、追加前にタイトルのバリデーションをチェック"""
+        if not self.title_edit.text().strip():
+            # タイトルが空の場合は、タイトル入力欄にフォーカスを移動して処理を中止
+            self.title_edit.setFocus()
+            self.title_edit.setStyleSheet("background-color: #ffcccc;")
+            return
+        
+        # 親クラスの accept メソッドを呼び出して、ダイアログを閉じる
+        super().accept()
 
     def get_task_data(self):
         repeat_map = {
