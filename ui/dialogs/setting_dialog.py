@@ -21,7 +21,7 @@ class BacklogSettingsDialog(QDialog):
         
         # Backlog URL
         self.base_url_edit = QLineEdit()
-        self.base_url_edit.setPlaceholderText('https://your-space.backlog.jp')
+        self.base_url_edit.setEnabled(False)  # URLは固定
         form_layout.addRow('Backlog URL:', self.base_url_edit)
         
         # API Key
@@ -85,7 +85,8 @@ class BacklogSettingsDialog(QDialog):
             project_name = "Backlog"  # デフォルト名
             
         # 設定ファイルにデータを保存
-        settings_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'settings.py')
+        config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../config')
+        settings_path = os.path.join(config_dir, 'settings.py')
         
         # 既存の設定を読み込む
         settings_data = {}
