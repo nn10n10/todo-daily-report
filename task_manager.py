@@ -550,6 +550,7 @@ class TaskManager(QMainWindow):
                     filtered_tasks.append(task)
                     continue
                             
+
             self.filter_label.setText(f'📂 プロジェクト: {project_name}')
         else: # すべてのタスク
             filtered_tasks = self.tasks
@@ -1006,11 +1007,13 @@ class TaskManager(QMainWindow):
         if comment_text or actual_time > 0 or actual_start_date is not None or actual_end_date is not None:
             # コメントを追加
             if comment_text:
-                new_comment = {
-                    'timestamp': datetime.now(),
-                    'text': comment_text
-                }
-                self.current_detail_task.comments.append(new_comment)
+                # 新しいコメントをタスクに追加
+                new_comment = self.current_detail_task.add_comment(comment_text)
+                
+                # コメントをデータベースに保存
+                if hasattr(self.current_detail_task, 'db_id') and self.current_detail_task.db_id:
+                    db_manager.add_comment(self.current_detail_task.db_id, new_comment['text'], new_comment['timestamp'])
+                
                 self.comment_input.clear() # 入力フィールドをクリア
 
             # 実績時間と実績期間を更新

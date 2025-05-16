@@ -296,12 +296,12 @@ class BacklogDailyReportApp:
                     'start_date': format_date(getattr(task, 'start_date', '')),
                     'due_date': format_date(getattr(task, 'due_date', '')),
                     'actual_start_date': format_date(actual_start),
-                    'actual_end_date': format_date(actual_end),
-                    'progress': status or getattr(task, 'progress', '順調'),
-                    'comment': getattr(task, 'comment', ''),
+                    'actual_end_date': format_date(actual_end),                    'progress': status or getattr(task, 'progress', '順調'),
+                    'comment': getattr(task, 'description', ''),
                     'estimated_time': float(getattr(task, 'estimated_time', 0.0)),
                     'actual_time': float(getattr(task, 'actual_time', 0.0)),
-                    'source': getattr(task, 'source', 'local').lower()
+                    'source': getattr(task, 'source', 'local').lower(),
+                    'comments': getattr(task, 'comments', [])
                 }
 
             # プロジェクト名がNoneや空文字列の場合も考慮
@@ -347,15 +347,28 @@ class BacklogDailyReportApp:
                 if task['issue_key']:
                      task_text = f"{task['issue_key']} {task_text}"
 
-                report += f"    {i}. {task_text}\n" # 番号の後のドットの後にスペースを追加
-                report += f"　　　　進捗状況：{task['progress']}\n"
+                report += f"    {i}. {task_text}\n" # 番号の後のドットの後にスペースを追加                report += f"　　　　進捗状況：{task['progress']}\n"
                 report += f"　　　　予定期間：{planned_period}\n"
                 report += f"　　　　実績期間：{actual_period}\n"
                 report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"
                 # 遅れ要因は現状 '特になし' 固定。必要ならtask_infoから取得・判断するロジックを追加
                 report += f"　　　　遅れ要因：特になし\n"
                 # コメントが空文字列やNoneの場合 '特になし' を表示
-                report += f"　　　　コメント：{task['comment'] or '特になし'}\n\n"
+                report += f"　　　　コメント：{task['comment'] or '特になし'}\n"
+                
+                # コメント履歴があれば表示
+                if task.get('comments'):
+                    report += f"　　　　進捗記録：\n"
+                    for comment in task['comments']:
+                        if isinstance(comment, dict) and 'timestamp' in comment and 'text' in comment:
+                            timestamp = comment['timestamp']
+                            if hasattr(timestamp, 'strftime'):
+                                timestamp_str = timestamp.strftime('%Y/%m/%d %H:%M')
+                            else:
+                                timestamp_str = str(timestamp)
+                            report += f"　　　　　　　{timestamp_str} {comment['text']}\n"
+                
+                report += "\n"
 
             report += "\n" # プロジェクト間のスペース
 

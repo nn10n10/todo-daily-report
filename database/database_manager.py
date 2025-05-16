@@ -13,7 +13,7 @@ def get_db_connection():
     return conn
 
 def init_db():
-    """データベースを初期化し、tasks テーブルを作成する（存在しない場合）"""
+    """データベースを初期化し、tasks テーブルとcomments テーブルを作成する（存在しない場合）"""
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute('''
@@ -35,9 +35,21 @@ def init_db():
             issue_key TEXT,
             backlog_project_id INTEGER,
             source_url TEXT
-            -- comments TEXT -- comments リストは一時的に保存しない
+            -- comments は別のテーブルで管理
         )
     ''')
+    
+    # コメントテーブルの作成
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS comments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            FOREIGN KEY (task_id) REFERENCES tasks (id) ON DELETE CASCADE
+        )
+    ''')
+    
     conn.commit()
     conn.close()
     print(f"データベース '{DATABASE_NAME}' の初期化が完了しました。")
@@ -133,6 +145,11 @@ def _dict_to_task(row):
     task.db_id = safe_get(row, 'id')
     # 元の作成日を保持する必要がある場合
     task.creation_date = safe_get(row, 'creation_date')
+    
+    # コメントは別途読み込む
+    if task.db_id:
+        task.comments = get_task_comments(task.db_id)
+        
     return task
 
 def add_task(task):
@@ -281,3 +298,80 @@ def delete_tasks_by_project(project_name):
 if __name__ == '__main__':
     # 初回実行時にデータベースを初期化する
     init_db()
+
+# --- コメント関連の関数を追加 ---
+def add_comment(task_id, text, timestamp=None):
+    """タスクにコメントを追加する"""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    # タイムスタンプがない場合は現在時刻を使用
+    if timestamp is None:
+        timestamp = datetime.now().strftime("%Y/%m/%d %H:%M")
+    elif isinstance(timestamp, datetime):
+        timestamp = timestamp.strftime("%Y/%m/%d %H:%M")
+    
+    try:
+        cursor.execute(
+            "INSERT INTO comments (task_id, text, timestamp) VALUES (?, ?, ?)",
+            (task_id, text, timestamp)
+        )
+        conn.commit()
+        print(f"タスク ID {task_id} にコメントを追加しました。")
+        return True
+    except sqlite3.Error as e:
+        print(f"コメント追加中にエラーが発生しました: {e}")
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
+
+def get_task_comments(task_id):
+    """タスクのすべてのコメントを取得する"""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT id, text, timestamp FROM comments WHERE task_id = ? ORDER BY timestamp",
+            (task_id,)
+        )
+        comments = []
+        for row in cursor.fetchall():
+            try:
+                # timestampを日付型に変換（表示目的）
+                timestamp = datetime.strptime(row['timestamp'], "%Y/%m/%d %H:%M")
+            except ValueError:
+                # 変換できない場合は文字列のままで
+                timestamp = row['timestamp']
+                
+            comments.append({
+                'id': row['id'],
+                'text': row['text'],
+                'timestamp': timestamp
+            })
+        return comments
+    except sqlite3.Error as e:
+        print(f"コメント取得中にエラーが発生しました: {e}")
+        return []
+    finally:
+        conn.close()
+
+def delete_comment(comment_id):
+    """コメントをIDに基づいて削除する"""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("DELETE FROM comments WHERE id = ?", (comment_id,))
+        conn.commit()
+        if cursor.rowcount > 0:
+            print(f"コメント ID {comment_id} を削除しました。")
+            return True
+        else:
+            print(f"警告: 削除するコメント ID {comment_id} が見つかりませんでした。")
+            return False
+    except sqlite3.Error as e:
+        print(f"コメント削除中にエラーが発生しました: {e}")
+        conn.rollback()
+        return False
+    finally:
+        conn.close()

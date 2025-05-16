@@ -37,7 +37,7 @@ class Task:
     def completed(self):
         """完了状態を返すプロパティ"""
         return self.status == '完了'
-
+        
     @completed.setter
     def completed(self, value):
         """完了状態を設定するセッター (True/False)"""
@@ -48,9 +48,16 @@ class Task:
             self.status = '未着手'
         # else: 既に未着手 or 進行中の場合は False を設定しても変えない
 
-    def add_comment(self, comment):
-        timestamp = datetime.now().strftime("%Y/%m/%d %H:%M")
-        self.comments.append(f"{timestamp}: {comment}")
+    def add_comment(self, comment_text):
+        """コメントを追加する。メモリ上の comments リストに追加するだけ。
+        DB への永続化は task_manager.py の add_comment_and_save_actuals などで行う。"""
+        timestamp = datetime.now()
+        new_comment = {
+            'text': comment_text,
+            'timestamp': timestamp
+        }
+        self.comments.append(new_comment)
+        return new_comment
 
     def repeat_text(self):
         """繰り返し設定の日本語テキストを返す"""
