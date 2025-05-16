@@ -646,22 +646,61 @@ class TaskManager(QMainWindow):
                 if hasattr(task, 'db_id') and hasattr(current_task, 'db_id') and task.db_id == current_task.db_id:
                     self.display_task_detail(task)
                     break
-
-
     def handle_checkbox_change(self, state, row, task_index):
         """タスクリストのチェックボックスの状態変更を処理する"""
         # task_index は self.tasks リスト内での元のインデックス
         if 0 <= task_index < len(self.tasks):
             task = self.tasks[task_index]
-            task.completed = state == Qt.Checked
-            # DBを更新
-            if db_manager.update_task(task):
-                print(f"タスク '{task.title}' の完了状態を更新しました: {task.completed}")
-                # UIを更新して完了タスクを灰色にするなどの表示を反映
-                self.update_task_list()
-            else:
-                print(f"警告: タスク '{task.title}' の完了状態のDB更新に失敗しました。")
-                # DB更新失敗時はUIの状態を元に戻すなどのエラー処理が必要になる場合がある
+            is_completed = state == Qt.Checked
+            task.completed = is_completed
+            
+            # 繰り返しタスクの処理: 完了した場合、新しいタスクを作成する
+            if is_completed and task.repeat:
+                # 次回の繰り返し日を取得
+                next_due_date = task.get_next_repeat_date()
+                if next_due_date:
+                    # 完了したタスクを保存
+                    db_manager.update_task(task)
+                    
+                    # 新しい繰り返しタスクのためにコメントを付ける
+                    task.add_comment(f"次回の繰り返しタスクを作成: {next_due_date.strftime('%Y/%m/%d')}")
+                    
+                    # 完了したタスクのステータスを「完了」のままにする
+                    # 新しい繰り返しタスクを作成（同じプロパティを持つが、日付は次回に更新）
+                    new_task = Task(
+                        title=task.title,
+                        due_date=next_due_date,
+                        repeat=task.repeat,
+                        description=task.description,
+                        status='未着手',  # 新しいタスクは「未着手」にする
+                        project=task.project,
+                        estimated_time=task.estimated_time,
+                        actual_time=0.0,  # 実績時間はリセット
+                        start_date=task.start_date,  # 開始日は同じにする（必要に応じて調整）
+                        source=task.source,
+                        issue_key=task.issue_key,
+                        backlog_project_id=task.backlog_project_id,
+                        source_url=task.source_url
+                    )
+                    
+                    # 新しいタスクをデータベースに追加
+                    new_task_id = db_manager.add_task(new_task)
+                    if new_task_id:
+                        new_task.db_id = new_task_id
+                        self.tasks.append(new_task)
+                        print(f"繰り返しタスク '{task.title}' の次回タスクを作成しました。期限: {next_due_date.strftime('%Y/%m/%d')}")
+                    else:
+                        print(f"警告: 繰り返しタスク '{task.title}' の次回タスク作成に失敗しました。")
+            
+            # 通常のタスク（繰り返しなし）か、繰り返しタスクのステータス変更のみの場合
+            elif not (is_completed and task.repeat):
+                if db_manager.update_task(task):
+                    print(f"タスク '{task.title}' の完了状態を更新しました: {task.completed}")
+                else:
+                    print(f"警告: タスク '{task.title}' の完了状態のDB更新に失敗しました。")
+            
+            # UIを更新して完了タスクを灰色にするなどの表示を反映
+            self.update_task_list()
         else:
             print(f"警告: 無効なタスクインデックス {task_index} でチェックボックス変更が発生しました。")
 
