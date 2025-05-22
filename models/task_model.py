@@ -1,12 +1,12 @@
 from datetime import datetime
 
 class Task:
-    """タスクを表すクラス"""
-
+    """タスクを表すクラス"""      
     def __init__(self, title, due_date, repeat=None, description='', status='未着手', project='',
                  estimated_time=0.0, actual_time=0.0, # 時間属性
                  start_date=None, actual_start_date=None, actual_end_date=None, # 期間属性を追加
-                 source='local', issue_key=None, backlog_project_id=None, source_url=None):
+                 source='local', issue_key=None, backlog_project_id=None, source_url=None,
+                 reminder_enabled=True, reminder_days=None):  # リマインダー属性を追加
         self.title = title
         # due_date は予定期間の終了日とする
         self.due_date = due_date
@@ -32,12 +32,15 @@ class Task:
         self.issue_key = issue_key    # Backlogのissue key (BLG-123 など)
         self.backlog_project_id = backlog_project_id  # BacklogのプロジェクトID
         self.source_url = source_url  # Backlogのタスクへの直接リンクURL
+        # リマインダー設定
+        self.reminder_enabled = reminder_enabled  # リマインダーを有効にするかどうか
+        self.reminder_days = reminder_days  # リマインドする日数（Noneの場合はグローバル設定を使用）
 
     @property
     def completed(self):
         """完了状態を返すプロパティ"""
         return self.status == '完了'
-        
+    
     @completed.setter
     def completed(self, value):
         """完了状態を設定するセッター (True/False)"""
@@ -47,17 +50,34 @@ class Task:
             # ここでは単純に「未着手」に戻すが、元の状態を記憶するなどの改善も可能
             self.status = '未着手'
         # else: 既に未着手 or 進行中の場合は False を設定しても変えない
-
-    def add_comment(self, comment_text):
+    
+    def add_comment(self, comment_text, comment_id=None):
         """コメントを追加する。メモリ上の comments リストに追加するだけ。
         DB への永続化は task_manager.py の add_comment_and_save_actuals などで行う。"""
         timestamp = datetime.now()
         new_comment = {
+            'id': comment_id,  # DBから割り当てられたIDを保存（Noneの場合もある）
             'text': comment_text,
             'timestamp': timestamp
         }
         self.comments.append(new_comment)
         return new_comment
+        
+    def update_comment(self, comment_id, new_text):
+        """指定されたIDのコメントを更新する"""
+        for comment in self.comments:
+            if comment.get('id') == comment_id:
+                comment['text'] = new_text
+                return True
+        return False
+        
+    def delete_comment(self, comment_id):
+        """指定されたIDのコメントを削除する"""
+        for i, comment in enumerate(self.comments):
+            if comment.get('id') == comment_id:
+                del self.comments[i]
+                return True
+        return False
 
     def repeat_text(self):
         """繰り返し設定の日本語テキストを返す"""

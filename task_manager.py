@@ -16,8 +16,14 @@ from ui.dialogs.task_dialogs import AddTaskDialog, EditTaskDialog
 from backlogdaily import BacklogDailyReportApp
 from services.backlog_service import BacklogService
 from ui.dialogs.setting_dialog import BacklogSettingsDialog
+from ui.dialogs.reminder_dialog import ReminderSettingsDialog
+from services.reminder_service import ReminderService
 # --- データベースマネージャーのインポート ---
 import database.database_manager as db_manager
+import database.reminder_manager as reminder_manager
+
+# --- TaskManager リマインダー機能のインポート ---
+from task_manager_reminder import open_reminder_settings, on_reminder_triggered, update_reminder_settings, cleanup_reminder_service
 
 # --- Helper function for date formatting ---
 def format_backlog_date(date_str):
@@ -80,13 +86,26 @@ class TaskManager(QMainWindow):
         # --- データベース初期化 ---
         db_manager.init_db()
         # --- タスクをDBからロード ---
-        self.load_tasks_from_db() # tasks と projects をロード
-
-        # 遅延タスクの状態をチェックし更新
+        self.load_tasks_from_db() # tasks と projects をロード        # 遅延タスクの状態をチェックし更新
         self.check_and_update_delayed_tasks()
-
+        
+        # --- リマインダーサービスの初期化 ---
+        self.reminder_service = ReminderService(self.tasks)
+        self.reminder_service.start()
+        # リマインダーシグナルとスロットを接続
+        self.reminder_service.connect_reminder_signal(self.on_reminder_triggered)        
         self.setup_ui()
         self.update_task_list() # UIにロードしたタスクを表示
+
+    # リマインダー関連メソッドを追加
+    open_reminder_settings = open_reminder_settings
+    on_reminder_triggered = on_reminder_triggered
+    
+    def closeEvent(self, event):
+        """アプリケーション終了時のイベント処理"""
+        # リマインダーサービスのクリーンアップ
+        cleanup_reminder_service(self)
+        super().closeEvent(event)
 
     def setup_ui(self):
         main_widget = QWidget()
@@ -106,9 +125,7 @@ class TaskManager(QMainWindow):
             button = QPushButton(label)
             button.clicked.connect(func)
             nav_layout.addWidget(button)
-            self.nav_buttons[label] = button
-
-        # Backlog関連のボタンを追加
+            self.nav_buttons[label] = button        # Backlog関連のボタンを追加
         nav_layout.addWidget(QLabel('🔄 Backlog 連携'))
         refresh_backlog_btn = QPushButton('Backlogタスク更新')
         refresh_backlog_btn.clicked.connect(self.fetch_backlog_tasks)
@@ -117,6 +134,12 @@ class TaskManager(QMainWindow):
         backlog_settings_btn = QPushButton('Backlog設定')
         backlog_settings_btn.clicked.connect(self.open_backlog_settings)
         nav_layout.addWidget(backlog_settings_btn)
+        
+        # リマインダー設定ボタンを追加
+        nav_layout.addWidget(QLabel('⏰ リマインド設定'))
+        reminder_settings_btn = QPushButton('リマインド設定')
+        reminder_settings_btn.clicked.connect(self.open_reminder_settings)
+        nav_layout.addWidget(reminder_settings_btn)
 
         nav_layout.addWidget(QLabel('📂 プロジェクト'))
         self.project_list = QListWidget() # QListWidgetのまま
@@ -246,11 +269,13 @@ class TaskManager(QMainWindow):
         self.detail_description.setWordWrap(True)
         desc_layout.addWidget(self.detail_description)
         desc_group.setLayout(desc_layout)
-        self.detail_layout.addWidget(desc_group)
+        self.detail_layout.addWidget(desc_group)        
         comments_group = QGroupBox("コメント・メモ (進捗記録):")
         comments_layout = QVBoxLayout()
-        self.comments_list = QTextEdit()
-        self.comments_list.setReadOnly(True)
+        # QTextEdit から QListWidget に変更
+        self.comments_list = QListWidget()
+        self.comments_list.setContextMenuPolicy(Qt.CustomContextMenu)  # 右クリックメニューを有効化
+        self.comments_list.customContextMenuRequested.connect(self.show_comment_context_menu)  # 右クリックメニューハンドラを接続
         comments_layout.addWidget(self.comments_list)
         comment_input_layout = QHBoxLayout()
         self.comment_input = QLineEdit()
@@ -646,6 +671,9 @@ class TaskManager(QMainWindow):
                 if hasattr(task, 'db_id') and hasattr(current_task, 'db_id') and task.db_id == current_task.db_id:
                     self.display_task_detail(task)
                     break
+                    
+        # リマインダーサービスのタスクリストを更新
+        update_reminder_settings(self)
     def handle_checkbox_change(self, state, row, task_index):
         """タスクリストのチェックボックスの状態変更を処理する"""
         # task_index は self.tasks リスト内での元のインデックス
@@ -782,9 +810,19 @@ class TaskManager(QMainWindow):
              self.actual_start_date_edit.setDate(QDate())
 
         self.detail_description.setText(task.description)
-        # コメント表示
-        comments_text = "\n".join([f"- {c['timestamp'].strftime('%Y/%m/%d %H:%M')} {c['text']}" for c in task.comments])
-        self.comments_list.setText(comments_text)
+        
+        # コメント表示を更新 - QListWidgetを使用
+        self.comments_list.clear()
+        for comment in task.comments:
+            # コメントの表示形式を作成
+            timestamp_str = comment['timestamp'].strftime('%Y/%m/%d %H:%M')
+            comment_text = f"{timestamp_str} - {comment['text']}"
+            
+            # リストアイテムを作成
+            item = QListWidgetItem(comment_text)
+            # UserRoleにコメントIDを保存（操作時に使用）
+            item.setData(Qt.UserRole, comment.get('id'))
+            self.comments_list.addItem(item)
 
         # 編集・削除ボタンを有効化
         self.edit_button.setEnabled(True)
@@ -812,7 +850,7 @@ class TaskManager(QMainWindow):
         self.actual_start_date_edit.setDate(QDate()) # 無効な日付を設定
         self.actual_end_date_edit.setDate(QDate())   # 無効な日付を設定
         self.detail_description.setText("")
-        self.comments_list.setText("")
+        self.comments_list.clear()
         self.comment_input.clear()
 
         # 編集・削除ボタンを無効化
@@ -829,8 +867,6 @@ class TaskManager(QMainWindow):
         self.actual_end_date_edit.setEnabled(False)
 
         self.current_detail_task = None # 現在表示しているタスクをクリア
-
-
     def add_task(self):
         """新しいタスクを追加するダイアログを表示する"""
         dialog = AddTaskDialog(self.projects, self)
@@ -844,8 +880,9 @@ class TaskManager(QMainWindow):
                 description=new_task_data['description'],
                 status=new_task_data['status'],
                 project=new_task_data['project'],
-                estimated_time=new_task_data['estimated_time'],
-                start_date=new_task_data['start_date'] # 開始日を追加
+                estimated_time=new_task_data['estimated_time'],                start_date=new_task_data['start_date'], # 開始日を追加
+                reminder_enabled=new_task_data['reminder_enabled'],
+                reminder_days=new_task_data['reminder_days']
             )
             # データベースに追加
             new_task_id = db_manager.add_task(new_task)
@@ -881,9 +918,7 @@ class TaskManager(QMainWindow):
 
                 dialog = EditTaskDialog(task_to_edit, self.projects, self)
                 if dialog.exec_() == QDialog.Accepted:
-                    updated_task_data = dialog.get_task_data()
-
-                    # タスクオブジェクトの属性を更新
+                    updated_task_data = dialog.get_task_data()                    # タスクオブジェクトの属性を更新
                     task_to_edit.title = updated_task_data['title']
                     task_to_edit.due_date = updated_task_data['due_date']
                     task_to_edit.repeat = updated_task_data['repeat']
@@ -891,8 +926,10 @@ class TaskManager(QMainWindow):
                     task_to_edit.status = updated_task_data['status']
                     old_project = task_to_edit.project # 更新前のプロジェクト名を保持
                     task_to_edit.project = updated_task_data['project']
-                    task_to_edit.estimated_time = updated_task_data['estimated_time']
+                    task_to_edit.estimated_time = updated_task_data['estimated_time']                    
                     task_to_edit.start_date = updated_task_data['start_date'] # 開始日を更新
+                    task_to_edit.reminder_enabled = updated_task_data['reminder_enabled'] # リマインダー設定を更新
+                    task_to_edit.reminder_days = updated_task_data['reminder_days'] # リマインダー時間を更新
 
                     # データベースを更新
                     if db_manager.update_task(task_to_edit):
@@ -1045,13 +1082,19 @@ class TaskManager(QMainWindow):
         # コメントまたは実績時間のどちらかがあれば保存処理を行う
         if comment_text or actual_time > 0 or actual_start_date is not None or actual_end_date is not None:
             # コメントを追加
-            if comment_text:
-                # 新しいコメントをタスクに追加
+            if comment_text:                # 新しいコメントをタスクに追加（仮のIDで）
                 new_comment = self.current_detail_task.add_comment(comment_text)
                 
                 # コメントをデータベースに保存
                 if hasattr(self.current_detail_task, 'db_id') and self.current_detail_task.db_id:
-                    db_manager.add_comment(self.current_detail_task.db_id, new_comment['text'], new_comment['timestamp'])
+                    # コメントをデータベースに保存し、割り当てられたIDを取得
+                    comment_id = db_manager.add_comment(self.current_detail_task.db_id, new_comment['text'], new_comment['timestamp'])
+                    
+                    # 返されたIDがある場合は、タスク内のコメントにIDを設定
+                    if comment_id:
+                        # 最後に追加したコメントを見つけて、IDを設定
+                        if self.current_detail_task.comments:
+                            self.current_detail_task.comments[-1]['id'] = comment_id
                 
                 self.comment_input.clear() # 入力フィールドをクリア
 
@@ -1450,3 +1493,111 @@ class TaskManager(QMainWindow):
                 QMessageBox.information(self, "成功", f"{deleted_count} 件のタスクを削除しました。")
             else:
                 QMessageBox.warning(self, "完了（一部失敗）", f"{deleted_count} 件のタスクを削除しましたが、{failed_count} 件の削除に失敗しました。")
+
+    # リマインダー関連メソッドを追加
+    open_reminder_settings = open_reminder_settings
+    on_reminder_triggered = on_reminder_triggered
+    
+    def closeEvent(self, event):
+        """アプリケーション終了時のイベント処理"""
+        # リマインダーサービスのクリーンアップ
+        cleanup_reminder_service(self)
+        super().closeEvent(event)
+
+    def show_comment_context_menu(self, position):
+        """コメント一覧上での右クリックメニューを表示する"""
+        item = self.comments_list.itemAt(position)
+        if item:
+            menu = QMenu()
+
+            # 選択されたコメントの情報を取得
+            comment_id = item.data(Qt.UserRole)
+            
+            # コメントIDがない場合は編集・削除不可
+            if comment_id is not None:
+                # アクションの作成
+                edit_action = QAction("コメントを編集", self)
+                edit_action.triggered.connect(lambda: self.edit_comment(item))
+
+                delete_action = QAction("コメントを削除", self)
+                delete_action.triggered.connect(lambda: self.delete_comment(item))
+
+                # アクションをメニューに追加
+                menu.addAction(edit_action)
+                menu.addAction(delete_action)
+
+            # メニューを表示
+            if not menu.isEmpty():
+                menu.exec_(self.comments_list.viewport().mapToGlobal(position))
+
+    def edit_comment(self, item):
+        """選択されたコメントを編集する"""
+        if not item or not self.current_detail_task:
+            return
+            
+        # コメントIDを取得
+        comment_id = item.data(Qt.UserRole)
+        if comment_id is None:
+            QMessageBox.warning(self, "警告", "コメントIDが見つかりません。")
+            return
+            
+        # 現在のコメント内容を取得
+        current_text = ""
+        for comment in self.current_detail_task.comments:
+            if comment.get('id') == comment_id:
+                current_text = comment.get('text', '')
+                break
+                
+        # コメント編集ダイアログを表示
+        new_text, ok = QInputDialog.getText(
+            self, 'コメント編集', 'コメント内容を編集してください:',
+            QLineEdit.Normal, current_text
+        )
+        
+        if ok and new_text:
+            # タスクオブジェクト内のコメントを更新
+            comment_updated = self.current_detail_task.update_comment(comment_id, new_text)
+            
+            if comment_updated:
+                # データベース内のコメントを更新
+                if db_manager.update_comment(comment_id, new_text):
+                    print(f"コメント ID {comment_id} の内容を更新しました。")
+                    # 詳細パネルのコメント表示を更新
+                    self.display_task_detail(self.current_detail_task)
+                    QMessageBox.information(self, "成功", "コメントが更新されました。")
+                else:
+                    QMessageBox.warning(self, "エラー", "コメントの更新に失敗しました。")
+            else:
+                QMessageBox.warning(self, "エラー", "対象のコメントが見つかりません。")
+                
+    def delete_comment(self, item):
+        """選択されたコメントを削除する"""
+        if not item or not self.current_detail_task:
+            return
+            
+        # コメントIDを取得
+        comment_id = item.data(Qt.UserRole)
+        if comment_id is None:
+            QMessageBox.warning(self, "警告", "コメントIDが見つかりません。")
+            return
+            
+        # 削除確認ダイアログ
+        reply = QMessageBox.question(
+            self, 'コメント削除の確認',
+            "選択したコメントを削除しますか？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        
+        if reply == QMessageBox.Yes:
+            # データベースからコメントを削除
+            if db_manager.delete_comment(comment_id):
+                # タスクオブジェクト内のコメントも削除
+                if self.current_detail_task.delete_comment(comment_id):
+                    print(f"コメント ID {comment_id} を削除しました。")
+                    # 詳細パネルのコメント表示を更新
+                    self.display_task_detail(self.current_detail_task)
+                    QMessageBox.information(self, "成功", "コメントが削除されました。")
+                else:
+                    QMessageBox.warning(self, "エラー", "タスクオブジェクト内のコメント削除に失敗しました。")
+            else:
+                QMessageBox.warning(self, "エラー", "コメントの削除に失敗しました。")

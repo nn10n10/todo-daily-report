@@ -30,16 +30,55 @@ def init_db():
             actual_time REAL DEFAULT 0.0,
             actual_start_date TEXT,
             actual_end_date TEXT,
-            creation_date TEXT,
-            source TEXT DEFAULT 'local',
+            creation_date TEXT,            source TEXT DEFAULT 'local',
             issue_key TEXT,
             backlog_project_id INTEGER,
-            source_url TEXT
+            source_url TEXT,
+            reminder_enabled INTEGER DEFAULT 1,
+            reminder_days INTEGER DEFAULT 0
             -- comments は別のテーブルで管理
         )
     ''')
     
-    # コメントテーブルの作成
+    # リマインダー列が存在しない場合は追加
+    try:
+        # まずcolumn_infoテーブルをクエリして列の存在を確認
+        cursor.execute("PRAGMA table_info(tasks)")
+        columns = [column[1] for column in cursor.fetchall()]
+        
+        # reminder_enabled 列が存在しない場合は追加
+        if 'reminder_enabled' not in columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN reminder_enabled INTEGER DEFAULT 1")            
+            print("tasks テーブルに reminder_enabled 列を追加しました")
+              # reminder_days 列が存在しない場合は追加
+        if 'reminder_days' not in columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN reminder_days INTEGER DEFAULT 0")
+            print("tasks テーブルに reminder_days 列を追加しました")
+            
+        conn.commit()
+    except sqlite3.Error as e:
+        print(f"テーブル構造の更新中にエラーが発生しました: {e}")
+        conn.rollback()
+          # reminder_settings テーブルの作成
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS reminder_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            enabled INTEGER DEFAULT 1,
+            default_timing INTEGER DEFAULT 0
+        )
+    ''')
+      # reminder_settings テーブルが空であれば初期データを挿入
+    cursor.execute("SELECT COUNT(*) FROM reminder_settings")
+    count = cursor.fetchone()
+    if count and count[0] == 0:
+        cursor.execute('''
+            INSERT INTO reminder_settings (enabled, default_timing)
+            VALUES (1, 0)
+        ''')
+        print("reminder_settings テーブルに初期データを挿入しました")
+        
+    conn.commit()
+      # コメントテーブルの作成
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS comments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -48,8 +87,20 @@ def init_db():
             timestamp TEXT NOT NULL,
             FOREIGN KEY (task_id) REFERENCES tasks (id) ON DELETE CASCADE
         )
+    ''')    # リマインダー設定テーブルの作成
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS reminder_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            enabled INTEGER DEFAULT 1,
+            default_timing INTEGER DEFAULT 0
+        )
     ''')
     
+    # リマインダー設定が存在しない場合はデフォルト値を挿入
+    cursor.execute('SELECT COUNT(*) FROM reminder_settings')
+    count = cursor.fetchone()
+    if count and count[0] == 0:
+        cursor.execute('INSERT INTO reminder_settings (enabled, default_timing) VALUES (?, ?)', (1, 0))    
     conn.commit()
     conn.close()
     print(f"データベース '{DATABASE_NAME}' の初期化が完了しました。")
@@ -58,8 +109,8 @@ def init_db():
 
 def _task_to_dict(task):
     """Task オブジェクトを辞書に変換し、データベース操作に使用する"""
-    # None の可能性がある日付を処理する
-    # 日付が文字列の場合はそのまま使用し、datetime オブジェクトの場合は文字列に変換する
+# None の可能性がある日付を処理する
+# 日付が文字列の場合はそのまま使用し、datetime オブジェクトの場合は文字列に変換する
     def format_date(date_value):
         if date_value is None:
             return None
@@ -81,14 +132,15 @@ def _task_to_dict(task):
         "status": task.status,
         "project": task.project,
         "estimated_time": task.estimated_time,
-        "actual_time": task.actual_time,
-        "actual_start_date": format_date(task.actual_start_date),
+        "actual_time": task.actual_time,        "actual_start_date": format_date(task.actual_start_date),
         "actual_end_date": format_date(task.actual_end_date),
         "creation_date": task.creation_date, # すでに文字列
-        "source": task.source,
-        "issue_key": task.issue_key,
-        "backlog_project_id": task.backlog_project_id,
-        "source_url": task.source_url
+        "source": getattr(task, 'source', 'local'),
+        "issue_key": getattr(task, 'issue_key', None),
+        "backlog_project_id": getattr(task, 'backlog_project_id', None),
+        "source_url": getattr(task, 'source_url', None),
+        "reminder_enabled": 1 if getattr(task, 'reminder_enabled', True) else 0,
+        "reminder_days": getattr(task, 'reminder_days', None)
     }
 
 def _dict_to_task(row):
@@ -135,11 +187,12 @@ def _dict_to_task(row):
         estimated_time=safe_get(row, 'estimated_time', 0.0),
         actual_time=safe_get(row, 'actual_time', 0.0),
         actual_start_date=actual_start_date,
-        actual_end_date=actual_end_date,
-        source=safe_get(row, 'source', 'local'),
+        actual_end_date=actual_end_date,        source=safe_get(row, 'source', 'local'),
         issue_key=safe_get(row, 'issue_key'),
         backlog_project_id=safe_get(row, 'backlog_project_id'),
-        source_url=safe_get(row, 'source_url')
+        source_url=safe_get(row, 'source_url'),
+        reminder_enabled=bool(safe_get(row, 'reminder_enabled', 1)),
+        reminder_days=safe_get(row, 'reminder_days', 0)
     )
     # データベース ID を Task オブジェクトに保存し、後続の操作（削除など）を容易にする
     task.db_id = safe_get(row, 'id')
@@ -301,7 +354,11 @@ if __name__ == '__main__':
 
 # --- コメント関連の関数を追加 ---
 def add_comment(task_id, text, timestamp=None):
-    """タスクにコメントを追加する"""
+    """タスクにコメントを追加する
+    
+    Returns:
+        int or None: 追加されたコメントのID、または失敗時はNone
+    """
     conn = get_db_connection()
     cursor = conn.cursor()
     
@@ -317,12 +374,14 @@ def add_comment(task_id, text, timestamp=None):
             (task_id, text, timestamp)
         )
         conn.commit()
-        print(f"タスク ID {task_id} にコメントを追加しました。")
-        return True
+        # 追加されたコメントのIDを取得
+        comment_id = cursor.lastrowid
+        print(f"タスク ID {task_id} にコメントを追加しました。(コメントID: {comment_id})")
+        return comment_id
     except sqlite3.Error as e:
         print(f"コメント追加中にエラーが発生しました: {e}")
         conn.rollback()
-        return False
+        return None
     finally:
         conn.close()
 
@@ -371,6 +430,29 @@ def delete_comment(comment_id):
             return False
     except sqlite3.Error as e:
         print(f"コメント削除中にエラーが発生しました: {e}")
+        conn.rollback()
+        return False
+    finally:
+        conn.close()
+
+def update_comment(comment_id, text):
+    """コメントの内容を更新する"""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "UPDATE comments SET text = ? WHERE id = ?",
+            (text, comment_id)
+        )
+        conn.commit()
+        if cursor.rowcount > 0:
+            print(f"コメント ID {comment_id} の内容を更新しました。")
+            return True
+        else:
+            print(f"警告: 更新するコメント ID {comment_id} が見つかりませんでした。")
+            return False
+    except sqlite3.Error as e:
+        print(f"コメント更新中にエラーが発生しました: {e}")
         conn.rollback()
         return False
     finally:

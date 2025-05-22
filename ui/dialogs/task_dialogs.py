@@ -1,8 +1,10 @@
 from PyQt5.QtWidgets import (
     QDialog, QLineEdit, QFormLayout, QDateEdit, QComboBox, QTextEdit,
-    QPushButton, QHBoxLayout, QLabel, QDoubleSpinBox
+    QPushButton, QHBoxLayout, QLabel, QDoubleSpinBox, QCheckBox, QSpinBox,
+    QGroupBox, QVBoxLayout
 )
 from PyQt5.QtCore import QDate, Qt
+from database.reminder_manager import get_reminder_settings, get_task_reminder_setting
 
 # --- AddTaskDialog ---
 class AddTaskDialog(QDialog):
@@ -80,9 +82,40 @@ class AddTaskDialog(QDialog):
         self.estimated_time_spin = QDoubleSpinBox() # QDoubleSpinBoxを使用
         self.estimated_time_spin.setSuffix(" h") # 単位表示
         self.estimated_time_spin.setDecimals(1) # 小数点以下1桁
-        self.estimated_time_spin.setSingleStep(0.5) # 0.5時間刻み
-        self.estimated_time_spin.setRange(0, 999) # 範囲設定
+        self.estimated_time_spin.setSingleStep(0.5) # 0.5時間刻み        self.estimated_time_spin.setRange(0, 999) # 範囲設定
         layout.addRow('予定時間:', self.estimated_time_spin)
+        
+        # --- リマインダー設定を追加 ---
+        reminder_group = QGroupBox("リマインダー設定")
+        reminder_layout = QVBoxLayout()
+        
+        self.reminder_enabled_checkbox = QCheckBox("このタスクのリマインダーを有効にする")
+        self.reminder_enabled_checkbox.setChecked(True)
+        reminder_layout.addWidget(self.reminder_enabled_checkbox)
+        
+        custom_timing_layout = QHBoxLayout()
+        self.custom_timing_checkbox = QCheckBox("カスタム時間を設定")
+        self.custom_timing_checkbox.stateChanged.connect(self.toggle_custom_timing)
+        self.custom_timing_spinbox = QSpinBox()
+        self.custom_timing_spinbox.setMinimum(0)
+        self.custom_timing_spinbox.setMaximum(30)  # 最大30日前まで
+        self.custom_timing_spinbox.setSuffix(" 日前")
+        self.custom_timing_spinbox.setValue(0)  # デフォルト値（当日）
+        self.custom_timing_spinbox.setEnabled(False)
+        
+        custom_timing_layout.addWidget(self.custom_timing_checkbox)
+        custom_timing_layout.addWidget(self.custom_timing_spinbox)
+        custom_timing_layout.addStretch()
+        
+        reminder_layout.addLayout(custom_timing_layout)
+        reminder_group.setLayout(reminder_layout)
+        layout.addRow('', reminder_group)
+          # グローバル設定を取得して表示
+        global_settings = get_reminder_settings()
+        reminder_info = QLabel(f"(グローバル設定: {global_settings['default_timing']}日前)")
+        reminder_info.setStyleSheet("color: #666;")
+        reminder_layout.addWidget(reminder_info)
+        # ----------------------------
 
         button_layout = QHBoxLayout()
         self.cancel_button = QPushButton('キャンセル')
@@ -96,6 +129,10 @@ class AddTaskDialog(QDialog):
     def reset_title_style(self):
         """タイトル入力欄のスタイルをリセット"""
         self.title_edit.setStyleSheet("")
+
+    def toggle_custom_timing(self, state):
+        """カスタム時間設定の有効/無効を切り替える"""
+        self.custom_timing_spinbox.setEnabled(state == Qt.Checked)
 
     def accept(self):
         """OKボタンが押されたとき、追加前にタイトルのバリデーションをチェック"""
@@ -119,6 +156,9 @@ class AddTaskDialog(QDialog):
         project = self.project_combo.currentText()
         if project == 'なし':
             project = ''
+              # リマインダー設定取得
+        reminder_enabled = self.reminder_enabled_checkbox.isChecked()
+        reminder_days = self.custom_timing_spinbox.value() if self.custom_timing_checkbox.isChecked() else None
 
         return {
             'title': self.title_edit.text(),
@@ -128,7 +168,9 @@ class AddTaskDialog(QDialog):
             'repeat': repeat_map[self.repeat_combo.currentText()],
             'description': self.description_edit.toPlainText(),
             'project': project,
-            'estimated_time': self.estimated_time_spin.value() # 予定時間を取得
+            'estimated_time': self.estimated_time_spin.value(), # 予定時間を取得
+            'reminder_enabled': reminder_enabled,
+            'reminder_days': reminder_days
         }
 
 # --- EditTaskDialog ---
@@ -198,3 +240,12 @@ class EditTaskDialog(AddTaskDialog):
         # ただし、AddTaskDialog に estimated_time_spin を追加する必要がある
         if hasattr(self, 'estimated_time_spin') and hasattr(self.task, 'estimated_time'):
             self.estimated_time_spin.setValue(self.task.estimated_time)
+            
+        # --- リマインダー設定を設定 ---
+        if hasattr(self.task, 'reminder_enabled'):
+            self.reminder_enabled_checkbox.setChecked(self.task.reminder_enabled)
+            
+        if hasattr(self.task, 'reminder_days') and self.task.reminder_days is not None:
+            self.custom_timing_checkbox.setChecked(True)
+            self.custom_timing_spinbox.setEnabled(True)
+            self.custom_timing_spinbox.setValue(self.task.reminder_days)
