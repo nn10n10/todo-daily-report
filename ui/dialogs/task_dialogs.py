@@ -191,24 +191,50 @@ class EditTaskDialog(AddTaskDialog):
         # --- 予定期間を設定 ---
         try:
             if self.task.start_date:
-                start_part = self.task.start_date.split('T')[0] # 'YYYY/MM/DDTHH:mm:ssZ' から 'YYYY/MM/DD' を取得
-                start_date_parts = start_part.split('/')
-                self.start_date_edit.setDate(QDate(int(start_date_parts[0]), int(start_date_parts[1]), int(start_date_parts[2])))
+                # datetime オブジェクトの場合はそのまま使用
+                if hasattr(self.task.start_date, 'year'):
+                    self.start_date_edit.setDate(QDate(self.task.start_date.year, self.task.start_date.month, self.task.start_date.day))
+                # 文字列の場合は適切にパース
+                else:
+                    # ISO形式のTを含む日付を処理
+                    start_part = self.task.start_date.split('T')[0] if 'T' in self.task.start_date else self.task.start_date
+                    # スラッシュとハイフンの両方に対応
+                    if '/' in start_part:
+                        start_date_parts = start_part.split('/')
+                    elif '-' in start_part:
+                        start_date_parts = start_part.split('-')
+                    else:
+                        raise ValueError(f"未対応の日付形式: {start_part}")
+                    
+                    self.start_date_edit.setDate(QDate(int(start_date_parts[0]), int(start_date_parts[1]), int(start_date_parts[2])))
             else:
                 self.start_date_edit.setDate(QDate.currentDate()) # なければ今日
-        except (ValueError, IndexError, AttributeError):
-             print(f"警告: 不正な開始日付形式 '{getattr(self.task, 'start_date', 'N/A')}'。今日の日付を使用します。")
-             self.start_date_edit.setDate(QDate.currentDate())
+        except (ValueError, IndexError, AttributeError) as e:
+            print(f"警告: 不正な開始日付形式 '{getattr(self.task, 'start_date', 'N/A')}'。今日の日付を使用します。エラー: {e}")
+            self.start_date_edit.setDate(QDate.currentDate())
 
         try:
             if self.task.due_date:
-                date_part = self.task.due_date.split('T')[0] # 'YYYY/MM/DDTHH:mm:ssZ' から 'YYYY/MM/DD' を取得
-                due_date_parts = date_part.split('/')
-                self.due_date_edit.setDate(QDate(int(due_date_parts[0]), int(due_date_parts[1]), int(due_date_parts[2])))
+                # datetime オブジェクトの場合はそのまま使用
+                if hasattr(self.task.due_date, 'year'):
+                    self.due_date_edit.setDate(QDate(self.task.due_date.year, self.task.due_date.month, self.task.due_date.day))
+                # 文字列の場合は適切にパース
+                else:
+                    # ISO形式のTを含む日付を処理
+                    date_part = self.task.due_date.split('T')[0] if 'T' in self.task.due_date else self.task.due_date
+                    # スラッシュとハイフンの両方に対応
+                    if '/' in date_part:
+                        due_date_parts = date_part.split('/')
+                    elif '-' in date_part:
+                        due_date_parts = date_part.split('-')
+                    else:
+                        raise ValueError(f"未対応の日付形式: {date_part}")
+                    
+                    self.due_date_edit.setDate(QDate(int(due_date_parts[0]), int(due_date_parts[1]), int(due_date_parts[2])))
             else:
                 self.due_date_edit.setDate(QDate.currentDate()) # なければ今日
-        except (ValueError, IndexError, AttributeError):
-            print(f"警告: 不正な終了日付(期限日)形式 '{getattr(self.task, 'due_date', 'N/A')}'。今日の日付を使用します。")
+        except (ValueError, IndexError, AttributeError) as e:
+            print(f"警告: 不正な終了日付(期限日)形式 '{getattr(self.task, 'due_date', 'N/A')}'。今日の日付を使用します。エラー: {e}")
             self.due_date_edit.setDate(QDate.currentDate())
         # ---------------------
 

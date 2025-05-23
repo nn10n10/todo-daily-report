@@ -23,7 +23,7 @@ import database.database_manager as db_manager
 import database.reminder_manager as reminder_manager
 
 # --- TaskManager リマインダー機能のインポート ---
-from task_manager_reminder import open_reminder_settings, on_reminder_triggered, update_reminder_settings, cleanup_reminder_service
+from task_manager_reminder import open_reminder_settings, on_reminder_triggered, update_reminder_settings, cleanup_reminder_service, validate_and_prepare_tasks_for_reminder
 
 # --- Helper function for date formatting ---
 def format_backlog_date(date_str):
@@ -67,6 +67,16 @@ def format_backlog_date(date_str):
 class TaskManager(QMainWindow):
     def __init__(self):
         super().__init__()
+        # メニューバーの作成
+        self.setup_menu_bar()
+        
+        # 中央ウィジェット
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        
+        # メインレイアウト
+        main_layout = QVBoxLayout(central_widget)
+        
         self.setWindowTitle('タスク管理ツール')
         self.setGeometry(100, 100, 1200, 700)
         # self.tasks = [] # DBからロードするのでコメントアウト
@@ -86,20 +96,38 @@ class TaskManager(QMainWindow):
         # --- データベース初期化 ---
         db_manager.init_db()
         # --- タスクをDBからロード ---
-        self.load_tasks_from_db() # tasks と projects をロード        # 遅延タスクの状態をチェックし更新
-        self.check_and_update_delayed_tasks()
+        self.load_tasks_from_db() # tasks と projects をロード
+        # 遅延タスクの状態をチェックし更新        self.check_and_update_delayed_tasks()
+          # --- リマインダーサービスの初期化 ---
+        # タスクの検証と準備
+        self.validate_and_prepare_tasks_for_reminder()
+          # データベースからリマインダー設定を読み込む
+        reminder_settings = reminder_manager.get_reminder_settings()
+        from services.reminder_service import ReminderSettings
+        # カスタム設定も読み込む
+        from services.reminder_service import load_custom_reminder_settings
+        custom_timing = load_custom_reminder_settings()
         
-        # --- リマインダーサービスの初期化 ---
+        settings = ReminderSettings(
+            enabled=reminder_settings['enabled'],
+            default_timing=reminder_settings['default_timing'],
+            custom_timing=custom_timing
+        )
+          # リマインダーサービスの初期化
+        print(f"リマインダーサービスを初期化します。設定: enabled={reminder_settings['enabled']}, default_timing={reminder_settings['default_timing']}, カスタム設定数: {len(custom_timing)}件")
         self.reminder_service = ReminderService(self.tasks)
+        self.reminder_service.update_settings(settings)  # 読み込んだ設定で更新
         self.reminder_service.start()
         # リマインダーシグナルとスロットを接続
-        self.reminder_service.connect_reminder_signal(self.on_reminder_triggered)        
+        self.reminder_service.connect_reminder_signal(self.on_reminder_triggered)
+        print("リマインダーサービスの初期化が完了しました")
         self.setup_ui()
         self.update_task_list() # UIにロードしたタスクを表示
 
     # リマインダー関連メソッドを追加
     open_reminder_settings = open_reminder_settings
     on_reminder_triggered = on_reminder_triggered
+    validate_and_prepare_tasks_for_reminder = validate_and_prepare_tasks_for_reminder
     
     def closeEvent(self, event):
         """アプリケーション終了時のイベント処理"""
@@ -108,8 +136,18 @@ class TaskManager(QMainWindow):
         super().closeEvent(event)
 
     def setup_ui(self):
-        main_widget = QWidget()
-        main_layout = QHBoxLayout()
+        """UIのセットアップ"""
+        self.setWindowTitle('タスク管理ツール')
+        
+        # メニューバーの作成
+        self.setup_menu_bar()
+        
+        # 中央ウィジェット
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        
+        # メインレイアウト
+        main_layout = QVBoxLayout(central_widget)
 
         # --- 左サイドバー (変更なし) ---
         nav_layout = QVBoxLayout()
@@ -317,9 +355,57 @@ class TaskManager(QMainWindow):
         splitter.setStretchFactor(2, 2)
 
         main_layout.addWidget(splitter)
-        main_widget.setLayout(main_layout)
-        self.setCentralWidget(main_widget)
+        central_widget.setLayout(main_layout)
+        self.setCentralWidget(central_widget)       
         self.clear_detail_panel()
+        
+    def setup_menu_bar(self):
+        """メニューバーをセットアップする"""
+        menu_bar = self.menuBar()
+
+        # ファイルメニュー
+        file_menu = menu_bar.addMenu('ファイル')
+        
+        # Backlog設定
+        settings_action = QAction('Backlog設定', self)
+        settings_action.triggered.connect(self.open_backlog_settings)
+        file_menu.addAction(settings_action)
+        
+        # リマインダー設定
+        reminder_settings_action = QAction('リマインダー設定', self)
+        reminder_settings_action.triggered.connect(self.open_reminder_settings)
+        file_menu.addAction(reminder_settings_action)
+        
+        # 区切り線
+        file_menu.addSeparator()
+        
+        # 終了
+        exit_action = QAction('終了', self)
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
+        
+        # デバッグメニュー
+        debug_menu = menu_bar.addMenu("デバッグ")
+        
+        # ログ表示アクション
+        log_action = QAction("ログを表示", self)
+        log_action.triggered.connect(self.show_log)
+        debug_menu.addAction(log_action)
+        
+        # 設定表示アクション
+        settings_action = QAction("設定を表示", self)
+        settings_action.triggered.connect(self.show_settings)
+        debug_menu.addAction(settings_action)
+        
+        # リマインダー手動チェック
+        check_reminder_action = QAction('リマインダーチェックを実行', self)
+        check_reminder_action.triggered.connect(self.debug_reminder_check)
+        debug_menu.addAction(check_reminder_action)
+        
+        # リマインダー状態確認
+        reminder_status_action = QAction('リマインダー状態確認', self)
+        reminder_status_action.triggered.connect(self.show_reminder_status)
+        debug_menu.addAction(reminder_status_action)
 
     def load_tasks_from_db(self):
         """データベースからタスクをロードし、プロジェクトリストを更新する"""
@@ -1095,7 +1181,7 @@ class TaskManager(QMainWindow):
                         # 最後に追加したコメントを見つけて、IDを設定
                         if self.current_detail_task.comments:
                             self.current_detail_task.comments[-1]['id'] = comment_id
-                
+                        
                 self.comment_input.clear() # 入力フィールドをクリア
 
             # 実績時間と実績期間を更新
@@ -1601,3 +1687,141 @@ class TaskManager(QMainWindow):
                     QMessageBox.warning(self, "エラー", "タスクオブジェクト内のコメント削除に失敗しました。")
             else:
                 QMessageBox.warning(self, "エラー", "コメントの削除に失敗しました。")
+
+    def show_log(self):
+        """ログファイルを表示する"""
+        import os
+        log_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs', 'task_manager.log')
+        if os.path.exists(log_file):
+            try:
+                with open(log_file, 'r', encoding='utf-8') as f:
+                    log_content = f.read()
+                
+                # 最大で直近の100行のみ表示
+                lines = log_content.splitlines()
+                if len(lines) > 100:
+                    log_content = "\n".join(lines[-100:])
+                    
+                from PyQt5.QtWidgets import QDialog, QTextEdit, QVBoxLayout
+                dialog = QDialog(self)
+                dialog.setWindowTitle("アプリケーションログ")
+                dialog.resize(800, 600)
+                
+                text_edit = QTextEdit()
+                text_edit.setReadOnly(True)
+                text_edit.setText(log_content)
+                
+                layout = QVBoxLayout()
+                layout.addWidget(text_edit)
+                dialog.setLayout(layout)
+                
+                dialog.exec_()
+            except Exception as e:
+                QMessageBox.warning(self, "エラー", f"ログファイルの読み込みに失敗しました: {str(e)}")
+        else:
+            QMessageBox.warning(self, "エラー", "ログファイルが見つかりません")
+    
+    def show_settings(self):
+        """データベースの設定を表示する"""
+        settings = reminder_manager.get_reminder_settings()
+        
+        msg = f"リマインダー設定:\n\n"
+        msg += f"有効: {'はい' if settings['enabled'] else 'いいえ'}\n"
+        msg += f"デフォルト通知時間: {settings['default_timing']}日前\n\n"
+        
+        # タスクの状態を表示
+        valid_tasks = 0
+        tasks_with_due_date = 0
+        completed_tasks = 0
+        
+        for task in self.tasks:
+            if task.completed:
+                completed_tasks += 1
+            if task.due_date:
+                tasks_with_due_date += 1
+                if isinstance(task.due_date, datetime):
+                    valid_tasks += 1
+        
+        msg += f"タスク統計:\n"
+        msg += f"総タスク数: {len(self.tasks)}\n"
+        msg += f"完了済みタスク: {completed_tasks}\n"
+        msg += f"期限日ありタスク: {tasks_with_due_date}\n"
+        msg += f"有効な日付形式のタスク: {valid_tasks}\n"
+        
+        QMessageBox.information(self, "アプリケーション設定", msg)
+
+    def debug_reminder_check(self):
+        """デバッグ用にリマインダーチェックを手動で実行する"""
+        if not hasattr(self, 'reminder_service') or not self.reminder_service:
+            QMessageBox.warning(self, "エラー", "リマインダーサービスが初期化されていません")
+            return
+            
+        # タスクを処理する前に再検証
+        self.validate_and_prepare_tasks_for_reminder()
+        
+        # チェック実行
+        if hasattr(self.reminder_service, 'thread') and self.reminder_service.thread:
+            try:
+                # 手動でチェックを実行
+                self.reminder_service.thread.check_reminders()
+                QMessageBox.information(self, "実行完了", "リマインダーチェックを実行しました。詳細はログを確認してください。")
+            except Exception as e:
+                QMessageBox.warning(self, "エラー", f"リマインダーチェックの実行中にエラーが発生しました: {str(e)}")
+        else:
+            QMessageBox.warning(self, "エラー", "リマインダースレッドが初期化されていません")
+    
+    def show_reminder_status(self):
+        """リマインダーサービスの状態を確認する"""
+        from datetime import datetime
+        
+        if not hasattr(self, 'reminder_service'):
+            QMessageBox.warning(self, "状態確認", "リマインダーサービスが初期化されていません")
+            return
+            
+        msg = "リマインダーサービスの状態:\n\n"
+        
+        # 設定情報
+        settings = self.reminder_service.settings
+        msg += f"有効: {'はい' if settings.enabled else 'いいえ'}\n"
+        msg += f"デフォルト通知時間: {settings.default_timing}日前\n\n"
+        
+        # タスク情報
+        now = datetime.now()
+        today = now.date()
+        due_today = 0
+        due_future = 0
+        
+        for task in self.tasks:
+            if task.completed:
+                continue
+                
+            if task.due_date:
+                if isinstance(task.due_date, datetime):
+                    due_date = task.due_date.date()
+                    if due_date == today:
+                        due_today += 1
+                    elif due_date > today:
+                        due_future += 1
+                elif isinstance(task.due_date, date):
+                    if task.due_date == today:
+                        due_today += 1
+                    elif task.due_date > today:
+                        due_future += 1
+        
+        msg += f"本日期限のタスク: {due_today}件\n"
+        msg += f"将来期限のタスク: {due_future}件\n\n"
+        
+        # スレッド状態
+        thread_status = "起動中" if self.reminder_service.thread and self.reminder_service.thread.isRunning() else "停止中"
+        msg += f"リマインダースレッド: {thread_status}\n"
+        
+        QMessageBox.information(self, "リマインダー状態", msg)
+        
+        # ログ表示も提案
+        reply = QMessageBox.question(
+            self, "ログ表示", "リマインダーの詳細ログを表示しますか？",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        
+        if reply == QMessageBox.Yes:
+            self.show_log()
