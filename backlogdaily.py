@@ -1,11 +1,15 @@
 import sys
+import datetime
 from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, 
                             QHBoxLayout, QPushButton, QListWidget, QListWidgetItem,
-                            QTextEdit, QMessageBox, QGroupBox, QLineEdit, QAbstractItemView)
+                            QTextEdit, QMessageBox, QGroupBox, QLineEdit, QAbstractItemView,
+                            QComboBox, QLabel, QInputDialog)
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QColor
 
 from services.backlog_service import BacklogService
+from config.report_templates import AVAILABLE_TEMPLATES, ACTIVE_TEMPLATE
+from ui.dialogs.template_editor_dialog import TemplateEditorDialog
 
 
 class BacklogDailyReportApp:
@@ -19,6 +23,7 @@ class BacklogDailyReportApp:
         self.selected_tasks = selected_tasks or []  # 外部から渡されたタスク
         self.task_list = []  # Backlogから取得したタスク
         self.initialized = False
+        self.template = ACTIVE_TEMPLATE  # デフォルトテンプレートを使用
         
         # UIの初期化
         self.setup_ui()
@@ -53,6 +58,28 @@ class BacklogDailyReportApp:
             # タスク選択用のUIを構築
             self.setup_task_selection_ui(main_layout)
         
+        # テンプレート選択
+        template_layout = QHBoxLayout()
+        template_layout.addWidget(QLabel("テンプレート:"))
+        self.template_combo = QComboBox()
+        for template_name in AVAILABLE_TEMPLATES.keys():
+            self.template_combo.addItem(template_name)
+        # アクティブなテンプレートを選択
+        active_template_name = [name for name, template in AVAILABLE_TEMPLATES.items() 
+                               if template == self.template]
+        if active_template_name:
+            self.template_combo.setCurrentText(active_template_name[0])
+        self.template_combo.currentTextChanged.connect(self.change_template)
+        template_layout.addWidget(self.template_combo)
+        
+        # テンプレート編集ボタン
+        edit_template_btn = QPushButton("テンプレート編集")
+        edit_template_btn.clicked.connect(self.edit_templates)
+        template_layout.addWidget(edit_template_btn)
+        
+        template_layout.addStretch()
+        main_layout.addLayout(template_layout)
+        
         # プレビュー
         preview_group = QGroupBox("プレビュー")
         preview_layout = QVBoxLayout()
@@ -68,8 +95,11 @@ class BacklogDailyReportApp:
         self.refresh_button.clicked.connect(self.update_preview)
         self.copy_button = QPushButton("クリップボードにコピー")
         self.copy_button.clicked.connect(self.copy_to_clipboard)
+        self.save_template_button = QPushButton("現在のテンプレートを保存")
+        self.save_template_button.clicked.connect(self.save_custom_template)
         button_layout.addWidget(self.refresh_button)
         button_layout.addWidget(self.copy_button)
+        button_layout.addWidget(self.save_template_button)
         main_layout.addLayout(button_layout)
         
         self.window.setLayout(main_layout)
@@ -115,6 +145,16 @@ class BacklogDailyReportApp:
         self.filter_edit.setPlaceholderText("タスクを検索...")
         self.filter_edit.textChanged.connect(self.filter_tasks)
         control_layout.addWidget(self.filter_edit)
+        
+        # テンプレート選択
+        template_label = QLabel("レポートテンプレート:")
+        control_layout.addWidget(template_label)
+        
+        self.template_combo = QComboBox()
+        self.template_combo.addItems(AVAILABLE_TEMPLATES)
+        self.template_combo.setCurrentText(ACTIVE_TEMPLATE)
+        control_layout.addWidget(self.template_combo)
+        
         tasks_layout.addLayout(control_layout)
         
         # タスクリスト
@@ -189,7 +229,6 @@ class BacklogDailyReportApp:
                 selected_tasks.append(task_data)
                 
         return selected_tasks
-        
     def update_preview(self):
         """日報のプレビューを更新"""
         selected_tasks = self.get_selected_tasks()
@@ -197,12 +236,13 @@ class BacklogDailyReportApp:
         if not selected_tasks:
             self.preview_text.setText("タスクが選択されていません。タスクを選択するか、再読込してください。")
             return
-            
+        
         # 日報を生成
         report = self.generate_report(selected_tasks)
         self.preview_text.setText(report)
         
     def generate_report(self, tasks):
+        """タスクリストから日報を生成する"""
         import datetime
         from collections import defaultdict # defaultdict をインポート
 
@@ -308,24 +348,31 @@ class BacklogDailyReportApp:
             if not project_name:
                 project_name = "未分類タスク"
 
-            tasks_by_project[project_name].append(task_info)
-
-        # レポート生成
-        report = ""
-        # プロジェクト名でソート (例: "未分類タスク" を最後に持ってくるなど調整可能)
+            tasks_by_project[project_name].append(task_info)        # レポート生成        # プロジェクト名でソート (例: "未分類タスク" を最後に持ってくるなど調整可能)
         project_keys = sorted(tasks_by_project.keys(), key=lambda x: (x == "未分類タスク", x))
 
+        # レポート変数を初期化
+        report = ""
 
-        for project_name in project_keys:
-            report += f"● {project_name}\n" # プロジェクト名をタイトルとして使用
-
+        # テンプレートを使用してレポートを生成
+        for project_name in project_keys:            # プロジェクト名をテンプレートに適用
+            try:
+                report += self.template['project_title'].format(project_name=project_name)
+            except KeyError as e:
+                # テンプレートに存在しないキーが使用された場合のエラーハンドリング
+                print(f"テンプレートエラー - プロジェクトタイトル: {e}")
+                # 安全な代替方法で処理
+                report += f"● {project_name}\n"
+            except Exception as e:
+                print(f"プロジェクトタイトルのフォーマットエラー: {e}")
+                report += f"● {project_name}\n"
+            
             project_tasks = tasks_by_project[project_name]
 
             for i, task in enumerate(project_tasks, 1):
                 # 予定期間のフォーマット (確実に format_date を通す)
                 start_date = task['start_date'] if task['start_date'] else '?'
                 due_date = task['due_date'] if task['due_date'] else '?'
-                planned_period = f"{start_date} ～ {due_date}"
                 
                 # 実績期間のフォーマット (確実に format_date を通す)
                 actual_start = task['actual_start_date'] if task['actual_start_date'] else ''
@@ -343,22 +390,53 @@ class BacklogDailyReportApp:
                 else:
                     actual_period = f"{actual_start} ～ {actual_end}"
 
-                task_text = f"{task['title']}"
-                if task['issue_key']:
-                     task_text = f"{task['issue_key']} {task_text}"
-
-                report += f"    {i}. {task_text}\n" # 番号の後のドットの後にスペースを追加                report += f"　　　　進捗状況：{task['progress']}\n"
-                report += f"　　　　予定期間：{planned_period}\n"
-                report += f"　　　　実績期間：{actual_period}\n"
-                report += f"　　　　実績時間：{task['actual_time']:.1f} h\n"
-                # 遅れ要因は現状 '特になし' 固定。必要ならtask_infoから取得・判断するロジックを追加
-                report += f"　　　　遅れ要因：特になし\n"
-                # コメントが空文字列やNoneの場合 '特になし' を表示
-                report += f"　　　　コメント：{task['comment'] or '特になし'}\n"
+                # テンプレートを適用するためのコンテキスト辞書を準備
+                context = {
+                    'index': i,
+                    'title': task['title'],
+                    'issue_key': task['issue_key'] or '',
+                    'start_date': start_date,
+                    'due_date': due_date,
+                    'progress': task['progress'],
+                    'actual_period': actual_period,
+                    'actual_start_date': actual_start or '?',
+                    'actual_end_date': actual_end or '?',
+                    'actual_time': task['actual_time'],
+                    'estimated_time': task['estimated_time'],
+                    'comment': task['comment'] or '特になし'
+                }
+                  # タスクのタイトル部分をフォーマット
+                try:
+                    report += self.template['task_title'].format(**context)
+                except KeyError as e:
+                    print(f"テンプレートエラー - タスクタイトル: 不明なキー {e}")
+                    # 安全なフォールバック
+                    report += f"    {i}. {task['issue_key']} {task['title']}\n"
+                except Exception as e:
+                    print(f"タスクタイトルのフォーマットエラー: {e}")
+                    report += f"    {i}. {task['issue_key']} {task['title']}\n"
                 
-                # コメント履歴があれば表示
+                # タスクの詳細部分をフォーマット
+                try:
+                    report += self.template['task_details'].format(**context)
+                except KeyError as e:
+                    print(f"テンプレートエラー - タスク詳細: 不明なキー {e}")
+                    # 簡易的なフォールバック
+                    report += f"        進捗状況：{task['progress']}\n        コメント：{task['comment'] or '特になし'}\n"
+                except Exception as e:
+                    print(f"タスク詳細のフォーマットエラー: {e}")
+                    report += f"        進捗状況：{task['progress']}\n        コメント：{task['comment'] or '特になし'}\n"
+                  # コメント履歴があれば表示
                 if task.get('comments'):
-                    report += f"　　　　進捗記録：\n"
+                    try:
+                        report += self.template['comment_history_header']
+                    except KeyError:
+                        print("テンプレートエラー - コメント履歴ヘッダーが定義されていません")
+                        report += "        コメント履歴：\n"
+                    except Exception as e:
+                        print(f"コメント履歴ヘッダーのフォーマットエラー: {e}")
+                        report += "        コメント履歴：\n"
+                        
                     for comment in task['comments']:
                         if isinstance(comment, dict) and 'timestamp' in comment and 'text' in comment:
                             timestamp = comment['timestamp']
@@ -366,11 +444,38 @@ class BacklogDailyReportApp:
                                 timestamp_str = timestamp.strftime('%Y/%m/%d %H:%M')
                             else:
                                 timestamp_str = str(timestamp)
-                            report += f"　　　　　　　{timestamp_str} {comment['text']}\n"
-                
+                            
+                            # コメントをフォーマット
+                            try:
+                                report += self.template['comment_entry'].format(
+                                    timestamp=timestamp_str,
+                                    text=comment['text']
+                                )
+                            except KeyError as e:
+                                print(f"テンプレートエラー - コメントエントリ: 不明なキー {e}")
+                                report += f"            {timestamp_str}: {comment['text']}\n"
+                            except Exception as e:
+                                print(f"コメントエントリのフォーマットエラー: {e}")
+                                report += f"            {timestamp_str}: {comment['text']}\n"
+                  # タスクの区切り
+                try:
+                    report += self.template['task_separator']
+                except KeyError:
+                    print("テンプレートエラー - タスク区切りが定義されていません")
+                    report += "\n"
+                except Exception as e:
+                    print(f"タスク区切りのフォーマットエラー: {e}")
+                    report += "\n"
+            
+            # プロジェクト間の区切り
+            try:
+                report += self.template['project_separator']
+            except KeyError:
+                print("テンプレートエラー - プロジェクト区切りが定義されていません")
                 report += "\n"
-
-            report += "\n" # プロジェクト間のスペース
+            except Exception as e:
+                print(f"プロジェクト区切りのフォーマットエラー: {e}")
+                report += "\n"
 
         # レポート末尾の余分な改行を削除
         return report.strip()
@@ -380,10 +485,181 @@ class BacklogDailyReportApp:
         clipboard = QApplication.clipboard()
         clipboard.setText(self.preview_text.toPlainText())
         QMessageBox.information(None, "コピー完了", "日報テキストをクリップボードにコピーしました。")
-            
     def show(self):
         """ウィンドウを表示"""
         self.window.show()
+        
+    def change_template(self, template_name):
+        """テンプレートを変更する"""
+        # 最新のテンプレートリストを取得するためにモジュールを再読み込み
+        print(f"テンプレートを変更: {template_name}")
+        
+        try:
+            # 強制的に再読み込みを行う
+            import sys
+            import importlib
+            
+            if 'config.report_templates' in sys.modules:
+                del sys.modules['config.report_templates']
+            
+            from config import report_templates
+            importlib.reload(report_templates)
+            report_templates.load_custom_templates()
+            
+            from config.report_templates import AVAILABLE_TEMPLATES
+            
+            print(f"利用可能なテンプレート: {list(AVAILABLE_TEMPLATES.keys())}")
+            
+            if template_name in AVAILABLE_TEMPLATES:
+                self.template = AVAILABLE_TEMPLATES[template_name]
+                self.current_template_name = template_name
+                self.update_preview()  # プレビューを更新
+                print(f"テンプレート '{template_name}' を適用しました")
+            else:
+                print(f"警告: テンプレート '{template_name}' が見つかりません")
+                # 存在しないテンプレートが指定された場合はデフォルトに戻す
+                if 'デフォルト' in AVAILABLE_TEMPLATES:
+                    self.template = AVAILABLE_TEMPLATES['デフォルト']
+                    self.current_template_name = 'デフォルト'
+                    self.update_preview()
+                    print("デフォルトテンプレートを適用しました")
+        except Exception as e:
+            print(f"テンプレート変更エラー: {e}")
+            import traceback
+            traceback.print_exc()
+            self.update_preview()
+            print("デフォルトテンプレートを適用しました")
+        except Exception as e:
+            print(f"テンプレート変更エラー: {e}")
+            import traceback
+            traceback.print_exc()
+
+    def save_custom_template(self):
+        """現在のテンプレートをカスタムテンプレートとして保存する"""
+        import json
+        import os
+        
+        try:
+            # カスタムテンプレート保存先ディレクトリの確認
+            config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
+            custom_templates_path = os.path.join(config_dir, "custom_templates.json")
+            print(f"テンプレート保存パス: {custom_templates_path}")
+            
+            # テンプレート名の取得
+            template_name, ok = QInputDialog.getText(
+                self.window, 
+                "テンプレートを保存", 
+                "テンプレート名を入力してください:", 
+                text="マイテンプレート"
+            )
+            
+            if not ok or not template_name:
+                return
+            
+            # 既存のカスタムテンプレートの読み込み
+            custom_templates = {}
+            if os.path.exists(custom_templates_path):
+                try:
+                    with open(custom_templates_path, 'r', encoding='utf-8') as f:
+                        custom_templates = json.load(f)
+                except Exception as e:
+                    print(f"既存テンプレートの読み込みエラー: {e}")
+            
+            # 現在のテンプレートを保存
+            custom_templates[template_name] = self.template
+            
+            # JSONとして保存
+            with open(custom_templates_path, 'w', encoding='utf-8') as f:
+                json.dump(custom_templates, f, ensure_ascii=False, indent=4)
+            
+            # 設定ファイルを再読み込み
+            import sys
+            if 'config.report_templates' in sys.modules:
+                del sys.modules['config.report_templates']
+                
+            from config.report_templates import AVAILABLE_TEMPLATES
+            
+            # カスタムテンプレートを明示的に再読み込み
+            from config import report_templates
+            report_templates.load_custom_templates()
+            
+            # コンボボックスを更新
+            current_template = template_name  # 新しく作成したテンプレートを選択
+            self.template_combo.clear()
+            
+            print(f"利用可能なテンプレート（保存後）: {list(AVAILABLE_TEMPLATES.keys())}")
+            
+            for name in AVAILABLE_TEMPLATES.keys():
+                self.template_combo.addItem(name)
+            
+            # 新しいテンプレートを選択
+            index = self.template_combo.findText(current_template)
+            if index >= 0:
+                self.template_combo.setCurrentIndex(index)
+                self.template = AVAILABLE_TEMPLATES[current_template]
+                self.update_preview()
+            
+            QMessageBox.information(
+                self.window, 
+                "保存完了", 
+                f"テンプレート「{template_name}」を保存しました。\nテンプレートはすぐに使用できます。"
+            )
+            
+        except Exception as e:
+            QMessageBox.critical(
+                self.window, 
+                "保存エラー", 
+                f"テンプレートの保存中にエラーが発生しました: {str(e)}"
+            )
+    
+    def edit_templates(self):
+        """テンプレート編集ダイアログを開く"""
+        dialog = TemplateEditorDialog(self.window)
+        if dialog.exec_():
+            # ダイアログが閉じられたら、テンプレートを再読み込み
+            from config import report_templates
+            import importlib
+            
+            # report_templates モジュールを完全に再読み込み
+            # まず、sys.modulesからクリア
+            import sys
+            if 'config.report_templates' in sys.modules:
+                del sys.modules['config.report_templates']
+            
+            # そしてモジュールを再インポート
+            from config.report_templates import AVAILABLE_TEMPLATES, DEFAULT_TEMPLATE
+            
+            # カスタムテンプレートを明示的に再読み込み
+            report_templates.load_custom_templates()
+            
+            # コンボボックスを更新
+            current_template = self.template_combo.currentText()
+            self.template_combo.clear()
+            
+            print(f"利用可能なテンプレート: {list(AVAILABLE_TEMPLATES.keys())}")
+            
+            for template_name in AVAILABLE_TEMPLATES.keys():
+                self.template_combo.addItem(template_name)
+            
+            # 前回選択していたテンプレートがあれば再選択
+            index = self.template_combo.findText(current_template)
+            if index >= 0:
+                self.template_combo.setCurrentIndex(index)
+                # テンプレートを更新
+                self.template = AVAILABLE_TEMPLATES[current_template]
+            else:
+                # なければデフォルトテンプレートを選択
+                self.template_combo.setCurrentText("デフォルト")
+                self.template = DEFAULT_TEMPLATE
+            
+            # プレビューを更新
+            self.update_preview()
+            
+            QMessageBox.information(
+                self.window,
+                "テンプレート更新",
+                f"テンプレートが更新されました。利用可能なテンプレート: {len(AVAILABLE_TEMPLATES)}個"
+            )
 
 
 def main():
