@@ -1,48 +1,25 @@
 import sys
-import os
-import logging
 from PyQt5.QtWidgets import QApplication
-from task_manager import TaskManager
+from app.database.db import init_db
+from app.controllers.main_controller import MainController
+from app.views.main_window import MainWindow
 
-# ログ設定
-def setup_logging():
-    """アプリケーションのログ設定"""
-    log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
-    os.makedirs(log_dir, exist_ok=True)
+def main():
+    # 初始化数据库
+    init_db()
     
-    log_file = os.path.join(log_dir, 'task_manager.log')
-    
-    # ログフォーマットの設定
-    log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    
-    # ルートロガーの設定
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format=log_format,
-        handlers=[
-            logging.FileHandler(log_file),
-            logging.StreamHandler()  # コンソール出力も有効化
-        ]
-    )
-    
-    logging.info("ログシステムを初期化しました")
-    return log_file
-
-if __name__ == '__main__':
-    # ログを設定
-    log_file = setup_logging()
-    logging.info("アプリケーション開始")
-    
+    # 创建应用实例
     app = QApplication(sys.argv)
-    # アプリケーションのスタイルを設定 (オプション)
-    # app.setStyle('Fusion')
     
-    window = TaskManager()
-    logging.info("メインウィンドウを作成しました")
+    # 创建控制器
+    controller = MainController()
     
-    window.show()
-    logging.info("メインウィンドウを表示しました")
+    # 创建主窗口并传入控制器
+    main_window = MainWindow(controller)
+    main_window.show()
     
-    exit_code = app.exec_()
-    logging.info(f"アプリケーション終了 (終了コード: {exit_code})")
-    sys.exit(exit_code)
+    # 启动事件循环
+    sys.exit(app.exec_())
+
+if __name__ == "__main__":
+    main()
