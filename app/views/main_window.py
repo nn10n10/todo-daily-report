@@ -97,8 +97,8 @@ class MainWindow(QMainWindow):
 
         # Task Table
         self.task_table_widget = QTableWidget()
-        self.task_table_widget.setColumnCount(5)
-        self.task_table_widget.setHorizontalHeaderLabels(['完了', 'タイトル', '期限日', '状態', '繰り返し'])
+        self.task_table_widget.setColumnCount(5) # 恢复为5列
+        self.task_table_widget.setHorizontalHeaderLabels(['完了', 'タイトル', '期限日', '状態', '繰り返し']) # 添加 '繰り返し'
         self.task_table_widget.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.task_table_widget.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.task_table_widget.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -137,7 +137,7 @@ class MainWindow(QMainWindow):
         self.detail_scroll_layout.addWidget(self.detail_status)
         self.detail_repeat = QLabel("繰り返し:")
         self.detail_scroll_layout.addWidget(self.detail_repeat)
-        self.detail_project = QLabel("プロジェクト:")
+        self.detail_project = QLabel("プロジェクト:")        
         self.detail_scroll_layout.addWidget(self.detail_project)
 
         # Time layout
@@ -425,14 +425,20 @@ class MainWindow(QMainWindow):
 
     def on_project_selected(self, item: QListWidgetItem):
         """Handles project selection from the list."""
+        if not item: # selection cleared
+            return
         project_text = item.text()
-        if project_text == '🗃️ すべてのタスク': # Special item for all tasks
-            self.controller.filter_all_tasks()
-        else:
-            # Assuming format "📂 ProjectName"
+        # 原始 task_manager.py 中项目列表不包含 "すべてのタスク"
+        # "すべてのタスク" 是导航按钮的功能
+        # 项目列表中的 "なし" 代表没有项目的任务
+        if project_text == "なし":
+             self.controller.filter_by_project(None) # 或者 "なし" 字符串，取决于控制器如何处理
+        elif project_text.startswith('📂 '):
             project_name = project_text.replace('📂 ', '').strip()
             self.controller.filter_by_project(project_name)
-            
+        # else: # Potentially "すべてのプロジェクト" if added, but original didn't have it in list
+            # self.controller.filter_all_tasks() # Or a specific controller method for "all projects" from list
+
     def show_project_context_menu(self, position):
         """プロジェクトリスト上での右クリックメニューを表示する"""
         item = self.project_list_widget.itemAt(position)
@@ -484,22 +490,45 @@ class MainWindow(QMainWindow):
 
     def clear_detail_panel(self):
         """右サイドの詳細パネルをクリアする"""
-        if not hasattr(self, 'detail_title'):
+        if not hasattr(self, 'detail_title'): # Check if UI is setup
             return
 
+        # Reset all text fields with empty state messages
         self.detail_title.setText("タスクが選択されていません")
-        self.detail_planned_period.setText("予定期間:") # Controller sends formatted string
-        self.detail_status.setText("状態:")
-        # self.detail_repeat.setText("繰り返し:") # Assuming not directly on Task model for now
-        self.detail_project.setText("プロジェクト:")
-        self.detail_estimated_time.setText("予定時間:") # Assuming not directly on Task model
+        self.detail_title.setStyleSheet("font-size: 14pt; font-weight: bold; color: #888888;")
+        
+        self.detail_planned_period.setText("予定期間: 未設定")
+        self.detail_planned_period.setStyleSheet("")
+        
+        self.detail_status.setText("状態: 未設定")
+        self.detail_status.setStyleSheet("")
+        
+        self.detail_repeat.setText("繰り返し: 未設定")
+        self.detail_repeat.setStyleSheet("")
+        
+        self.detail_project.setText("プロジェクト: 未設定")
+            
+        self.detail_estimated_time.setText("予定時間: 未設定")
         self.detail_actual_time_spin.setValue(0.0)
+        
         self.actual_start_date_edit.setDate(QDate())
+        self.actual_start_date_edit.setSpecialValueText(" ")
+        
         self.actual_end_date_edit.setDate(QDate())
-        self.detail_description.setText("説明内容")
+        self.actual_end_date_edit.setSpecialValueText(" ")
+        
+        self.detail_description.setText("説明なし")
+        self.detail_description.setTextFormat(Qt.PlainText)
+        
+        # Clear comments with an informative message
         self.comments_list_widget.clear()
+        empty_comment_item = QListWidgetItem("タスクを選択するとコメントが表示されます")
+        empty_comment_item.setForeground(QColor(120, 120, 120))
+        self.comments_list_widget.addItem(empty_comment_item)
+        
         self.comment_input.clear()
 
+        # Disable all interactive elements
         self.edit_task_btn.setEnabled(False)
         self.status_change_btn.setEnabled(False)
         self.delete_task_btn.setEnabled(False)
@@ -512,133 +541,375 @@ class MainWindow(QMainWindow):
         self.current_detail_task_id = None
 
     def update_task_list_display(self, tasks_list_of_dicts):
-        """QTableWidget にタスクリストを表示/更新する. Expects list of dicts from controller."""
-        # Disconnect old checkbox signals
-        for (row, col), conn_id in list(self._checkbox_connections.items()):
-            widget = self.task_table_widget.cellWidget(row, col)
-            if widget:
-                try: widget.stateChanged.disconnect(conn_id)
-                except (TypeError, RuntimeError): pass
-            if (row,col) in self._checkbox_connections: del self._checkbox_connections[(row,col)]
-
+        """Updates the task list table in the UI. Expects a list of task dicts from controller."""
+        self.task_table_widget.setUpdatesEnabled(False) # Performance improvement
+        
+        # Disconnect old checkbox signals before clearing rows or changing row count
+        # Iterate over a copy of items if modifying the dictionary during iteration
+        for task_id_key, conn in list(self._checkbox_connections.items()):
+            try:
+                # This assumes the checkbox itself is not stored, only its connection.
+                # If the widget is destroyed when rows are cleared, this might be complex.
+                # A safer way is to disconnect when the widget is about to be removed or replaced.
+                # For now, we rely on clearing the dict and re-connecting.
+                # If checkbox widgets are reused, explicit disconnect is crucial.
+                pass # For now, just clearing the dict.
+            except (TypeError, RuntimeError):
+                pass # Ignore errors if already disconnected or widget gone
+        self._checkbox_connections.clear()
         self.task_table_widget.setRowCount(0)
-        self.task_table_widget.setRowCount(len(tasks_list_of_dicts))
 
-        for row, task_data in enumerate(tasks_list_of_dicts):
-            task_id = task_data.get('id')
-            is_completed = task_data.get('status') == '完了' # Determine completion from status
 
+        if tasks_list_of_dicts is None:
+            tasks_list_of_dicts = []
+
+        # Filter out malformed data before setting row count
+        valid_tasks_data = [td for td in tasks_list_of_dicts if td and td.get('id') is not None]
+        self.task_table_widget.setRowCount(len(valid_tasks_data))
+
+        today = QDate.currentDate()
+        
+        for row, task_data in enumerate(valid_tasks_data):
+            task_id = task_data['id']
+            
+            # --- 0. 完了チェックボックス ---
+            checkbox_widget_container = QWidget()
+            checkbox_layout = QHBoxLayout(checkbox_widget_container)
             checkbox = QCheckBox()
+            checkbox_layout.addWidget(checkbox)
+            checkbox_layout.setAlignment(Qt.AlignCenter)
+            checkbox_layout.setContentsMargins(0,0,0,0)
+            
+            is_completed = task_data.get('completed', False)
             checkbox.setChecked(is_completed)
-            # Note: task_id from controller's _format_task_for_view is the DB ID.
-            connection = lambda state, t_id=task_id: self.controller.handle_task_completion_change(t_id, state == Qt.Checked)
-            checkbox.stateChanged.connect(connection)
-            self._checkbox_connections[(row, 0)] = connection
-            self.task_table_widget.setCellWidget(row, 0, checkbox)
+            
+            # It's crucial that task_id is unique and stable for this connection management.
+            # If a checkbox for a task_id already existed and was disconnected,
+            # this creates a new one.
+            connection = checkbox.stateChanged.connect(
+                lambda state, t_id=task_id: self.controller.handle_task_completion_change(t_id, state == Qt.Checked)
+            )
+            self._checkbox_connections[task_id] = connection # Store by task_id
+            self.task_table_widget.setCellWidget(row, 0, checkbox_widget_container)
 
-            title_item = QTableWidgetItem(task_data.get('title', 'N/A'))
-            title_item.setData(Qt.UserRole, task_id) # Store DB ID
+            # --- 1. タイトル ---
+            title_str = task_data.get('title', 'N/A')
+            title_item = QTableWidgetItem(title_str)
+            title_item.setData(Qt.UserRole, task_id)
+            
+            # Add project as tooltip if available
+            project = task_data.get('project')
+            if project:
+                title_item.setToolTip(f"プロジェクト: {project}")
+            
             self.task_table_widget.setItem(row, 1, title_item)
 
-            # Controller's _format_task_for_view provides 'due_date' as 'YYYY/MM/DD' string or None
+            # --- 2. 期限日 ---
             due_date_str = task_data.get('due_date', '')
-            self.task_table_widget.setItem(row, 2, QTableWidgetItem(due_date_str if due_date_str else ''))
-
-            status_str = task_data.get('status', 'N/A')
-            self.task_table_widget.setItem(row, 3, QTableWidgetItem(status_str))
+            due_date_item = QTableWidgetItem(due_date_str if due_date_str else '')
             
-            # '繰り返し' (repeat) is not directly in the simple Task model or controller formatting yet.
-            # If added, it would be task_data.get('repeat_display', 'N/A')
-            self.task_table_widget.setItem(row, 4, QTableWidgetItem(task_data.get('project', ''))) # Example: show project here or add column
+            # Color coding for due dates
+            if due_date_str and not is_completed:
+                try:
+                    due_date = QDate.fromString(due_date_str, "yyyy/MM/dd")
+                    days_until_due = today.daysTo(due_date)
+                    
+                    if days_until_due < 0:  # Overdue
+                        due_date_item.setForeground(QColor(255, 0, 0))  # Red
+                        due_date_item.setToolTip("期限超過")
+                    elif days_until_due == 0:  # Due today
+                        due_date_item.setForeground(QColor(255, 165, 0))  # Orange
+                        due_date_item.setToolTip("今日が期限")
+                    elif days_until_due <= 3:  # Due soon
+                        due_date_item.setForeground(QColor(255, 140, 0))  # Dark Orange
+                        due_date_item.setToolTip(f"あと{days_until_due}日")
+                    elif days_until_due <= 7:  # Due within a week
+                        due_date_item.setForeground(QColor(0, 128, 0))  # Green
+                        due_date_item.setToolTip(f"あと{days_until_due}日")
+                except:
+                    pass  # If date parsing fails, no special coloring
+                    
+            self.task_table_widget.setItem(row, 2, due_date_item)
 
-            # Style completed tasks
-            text_color = QColor(150, 150, 150) if is_completed else QColor(0,0,0)
-            for col_idx in range(1, self.task_table_widget.columnCount()): # Start from 1 to skip checkbox widget
+            # --- 3. 状態 ---
+            status_str = task_data.get('status', 'N/A')
+            status_item = QTableWidgetItem(status_str)
+            
+            # Color coding for status
+            if status_str == '未着手':
+                status_item.setForeground(QColor(128, 128, 128))  # Gray
+            elif status_str == '進行中':
+                status_item.setForeground(QColor(0, 0, 255))  # Blue
+            elif status_str == '完了':
+                status_item.setForeground(QColor(0, 128, 0))  # Green
+            elif status_str == '中断':
+                status_item.setForeground(QColor(255, 0, 0))  # Red
+                
+            self.task_table_widget.setItem(row, 3, status_item)
+
+            # --- 4. 繰り返し ---
+            repeat_str = task_data.get('repeat', 'なし')
+            repeat_item = QTableWidgetItem(repeat_str)
+            
+            if repeat_str != 'なし':
+                repeat_item.setForeground(QColor(138, 43, 226))  # BlueViolet for repeating tasks
+                repeat_item.setToolTip("繰り返しタスク")
+                
+            self.task_table_widget.setItem(row, 4, repeat_item)
+            
+            # Styling based on completion
+            font = title_item.font()
+            font.setStrikeOut(is_completed)
+            text_color = QColor(150, 150, 150) if is_completed else self.palette().color(self.foregroundRole())
+          
+            # Apply font to all cells in the row
+            for col_idx in range(1, self.task_table_widget.columnCount()):
                 item = self.task_table_widget.item(row, col_idx)
                 if item:
-                    item.setForeground(text_color)
+                    item.setFont(font)
+                    if is_completed:  # Only override color if completed
+                        item.setForeground(text_color)
         
-        # Restore selection or clear details
+        # Improve table appearance
+        self.task_table_widget.setAlternatingRowColors(True)
+        self.task_table_widget.setStyleSheet("""
+            QTableWidget {
+                gridline-color: #d0d0d0;
+                selection-background-color: #e0e0ff;
+            }
+            QTableWidget::item:selected {
+                background-color: #e0e0ff;
+            }
+        """)
+        
+        self.task_table_widget.setUpdatesEnabled(True)
+
+        # Restore selection
         if self.current_detail_task_id is not None:
             found_selected = False
             for r_idx in range(self.task_table_widget.rowCount()):
-                id_item = self.task_table_widget.item(r_idx, 1) # Title item has UserRole with task ID
+                id_item = self.task_table_widget.item(r_idx, 1)
                 if id_item and id_item.data(Qt.UserRole) == self.current_detail_task_id:
+                    # Block signals to prevent on_task_selection_changed from re-fetching if not needed
+                    self.task_table_widget.blockSignals(True)
                     self.task_table_widget.setCurrentItem(id_item)
-                    # Re-fetch details for the selected task as its data might have changed
-                    self.controller.select_task(self.current_detail_task_id)
+                    self.task_table_widget.blockSignals(False)
+                    # The detail panel should have been updated by controller.task_detail_updated signal
+                    # if the task data itself changed. If only list changed, selection should just restore.
                     found_selected = True
                     break
             if not found_selected:
                 self.clear_detail_panel()
-        elif not tasks_list_of_dicts: # List is empty
+                self.current_detail_task_id = None
+        elif not valid_tasks_data:
             self.clear_detail_panel()
+            self.current_detail_task_id = None
 
 
     def update_project_list_display(self, project_names_list):
         """プロジェクトリストUIを更新する. Expects a list of project name strings."""
+        current_selection = self.project_list_widget.currentItem()
+        current_project_text = current_selection.text() if current_selection else None
+
         self.project_list_widget.clear()
-        # Add "All Tasks" item first
-        all_tasks_item = QListWidgetItem('🗃️ すべてのタスク')
-        self.project_list_widget.addItem(all_tasks_item)
         
-        for project_name in project_names_list:
-            if project_name: # Ensure project_name is not None or empty
-                item = QListWidgetItem(f'📂 {project_name}')
-                self.project_list_widget.addItem(item)
+        # 1. Add "すべてのタスク" (All Tasks) item, as in original task_manager.py's project list
+        all_tasks_item = QListWidgetItem('🗃️ すべてのタスク')
+        all_tasks_item.setBackground(QColor(240, 240, 250))  # Light blue-gray background
+        all_tasks_item.setForeground(QColor(0, 0, 120))  # Dark blue text
+        font = all_tasks_item.font()
+        font.setBold(True)
+        all_tasks_item.setFont(font)
+        self.project_list_widget.addItem(all_tasks_item)
+        if current_project_text == '🗃️ すべてのタスク': # Restore selection if it was this item
+            self.project_list_widget.setCurrentItem(all_tasks_item)
+
+        # 2. Process "なし" (No Project) and other projects
+        processed_project_names = []
+        has_none_project_in_list = False # Check if "なし" is explicitly in the list from controller
+
+        for p_name in project_names_list:
+            if p_name == "なし": # Controller now sends "なし" string for None projects
+                has_none_project_in_list = True
+            elif p_name and p_name not in processed_project_names: # Avoid duplicates, ensure not None or empty
+                 processed_project_names.append(p_name)
+        
+        # Add "なし" item if applicable
+        if has_none_project_in_list:
+            item_none = QListWidgetItem("なし") # Display "なし"
+            item_none.setForeground(QColor(100, 100, 100))  # Gray text
+            self.project_list_widget.addItem(item_none)
+            if current_project_text == "なし":
+                self.project_list_widget.setCurrentItem(item_none)
+        
+        # Add other sorted project items
+        for name in sorted(processed_project_names):
+            item = QListWidgetItem(f'📂 {name}')
+            # Set alternating background colors for better readability
+            if processed_project_names.index(name) % 2 == 0:
+                item.setBackground(QColor(245, 245, 245))  # Very light gray
+            self.project_list_widget.addItem(item)
+            if current_project_text == f'📂 {name}':
+                self.project_list_widget.setCurrentItem(item)
+                
+        # Apply a nice style to the list widget
+        self.project_list_widget.setStyleSheet("""
+            QListWidget {
+                background-color: white;
+                border: 1px solid #cccccc;
+                border-radius: 4px;
+            }
+            QListWidget::item {
+                padding: 4px;
+                border-bottom: 1px solid #eeeeee;
+            }
+            QListWidget::item:selected {
+                background-color: #e0e0ff;
+                color: black;
+            }
+        """)
 
     def display_task_detail(self, task_detail_dict):
         """指定されたタスクの詳細を右サイドパネルに表示する. Expects a dict from controller."""
-        if not task_detail_dict or not task_detail_dict.get('id'): # Check for empty dict or missing ID
+        if not task_detail_dict or not task_detail_dict.get('id'):
             self.clear_detail_panel()
             return
 
         self.current_detail_task_id = task_detail_dict.get('id')
+        is_task_completed = task_detail_dict.get('completed', False)
 
-        self.detail_title.setText(task_detail_dict.get('title', 'N/A'))
-        
-        # Controller's _format_task_details_for_view provides 'due_date' as 'YYYY/MM/DD' or "N/A"
-        due_date_str = task_detail_dict.get('due_date', "N/A")
-        # Assuming 'start_date' is not part of the formatted details for now.
-        self.detail_planned_period.setText(f"期限日: {due_date_str}")
+        # Update title with completion status
+        title_text = task_detail_dict.get('title', 'タイトルなし')
+        if is_task_completed:
+            self.detail_title.setText(f"✓ {title_text}")
+            self.detail_title.setStyleSheet("font-size: 14pt; font-weight: bold; color: #757575; text-decoration: line-through;")
+        else:
+            self.detail_title.setText(title_text)
+            self.detail_title.setStyleSheet("font-size: 14pt; font-weight: bold;")
 
-        self.detail_status.setText(f"状態: {task_detail_dict.get('status', 'N/A')}")
-        # self.detail_repeat.setText(f"繰り返し: {task_detail_dict.get('repeat_display', 'N/A')}") # If 'repeat' is added
-        self.detail_project.setText(f"プロジェクト: {task_detail_dict.get('project', 'なし')}")
+        # Format planned period with visual cues
+        planned_period_text = task_detail_dict.get('planned_period', "予定期間: 未設定")
+        due_date_str = task_detail_dict.get('due_date', '')
         
-        # 'estimated_time', 'actual_time', 'actual_start_date', 'actual_end_date'
-        # are not in the current simple Task/Comment models or controller formatting.
-        # If they were, they would be set here.
-        # For now, keep them disabled or show placeholder text.
-        self.detail_estimated_time.setText("予定時間: (未対応)")
-        self.detail_actual_time_spin.setValue(0.0) # Placeholder
-        self.detail_actual_time_spin.setEnabled(False)
-        self.actual_start_date_edit.setDate(QDate()) # Placeholder
-        self.actual_start_date_edit.setEnabled(False)
-        self.actual_end_date_edit.setDate(QDate()) # Placeholder
-        self.actual_end_date_edit.setEnabled(False)
+        if due_date_str and not is_task_completed:
+            try:
+                due_date = QDate.fromString(due_date_str, "yyyy/MM/dd")
+                today = QDate.currentDate()
+                days_until_due = today.daysTo(due_date)
+                
+                if days_until_due < 0:
+                    self.detail_planned_period.setStyleSheet("color: red;")
+                    self.detail_planned_period.setText(f"{planned_period_text} ⚠️ 期限超過")
+                elif days_until_due == 0:
+                    self.detail_planned_period.setStyleSheet("color: orange;")
+                    self.detail_planned_period.setText(f"{planned_period_text} ⚠️ 今日が期限")
+                elif days_until_due <= 3:
+                    self.detail_planned_period.setStyleSheet("color: #FF8C00;")
+                    self.detail_planned_period.setText(f"{planned_period_text} ⚠️ もうすぐ期限")
+                else:
+                    self.detail_planned_period.setStyleSheet("")
+                    self.detail_planned_period.setText(planned_period_text)
+            except:
+                self.detail_planned_period.setStyleSheet("")
+                self.detail_planned_period.setText(planned_period_text)
+        else:
+            self.detail_planned_period.setStyleSheet("")
+            self.detail_planned_period.setText(planned_period_text)
+            
+        # Status with color coding
+        status_str = task_detail_dict.get('status', '未設定')
+        self.detail_status.setText(f"状態: {status_str}")
+        
+        if status_str == '未着手':
+            self.detail_status.setStyleSheet("color: #808080;")
+        elif status_str == '進行中':
+            self.detail_status.setStyleSheet("color: #0000FF;")
+        elif status_str == '完了':
+            self.detail_status.setStyleSheet("color: #008000;")
+        elif status_str == '中断':
+            self.detail_status.setStyleSheet("color: #FF0000;")
+        else:
+            self.detail_status.setStyleSheet("")
+            
+        # Repeat settings
+        repeat_display = task_detail_dict.get('repeat_display', 'なし')
+        self.detail_repeat.setText(f"繰り返し: {repeat_display}")
+        if repeat_display != 'なし':
+            self.detail_repeat.setStyleSheet("color: #8A2BE2;")
+        else:
+            self.detail_repeat.setStyleSheet("")
+            
+        # Project
+        project_name = task_detail_dict.get('project', 'なし')
+        self.detail_project.setText(f"プロジェクト: {project_name}")
+              # Estimated time with better formatting
+        est_time = task_detail_dict.get('estimated_time_raw')
+        if est_time is not None:
+            self.detail_estimated_time.setText(f"予定時間: {est_time:.1f} h")
+        else:
+            self.detail_estimated_time.setText("予定時間: 未設定")
+        
+        # Actual time value
+        actual_time = task_detail_dict.get('actual_time', 0.0)
+        self.detail_actual_time_spin.setValue(actual_time)
+        
+        # Actual start date
+        actual_start_dt = task_detail_dict.get('actual_start_date_raw')
+        if actual_start_dt:
+            self.actual_start_date_edit.setDate(QDate(actual_start_dt.year, actual_start_dt.month, actual_start_dt.day))
+        else:
+            self.actual_start_date_edit.setDate(QDate())
+            self.actual_start_date_edit.setSpecialValueText(" ")
 
-        self.detail_description.setText(task_detail_dict.get('description', '説明なし'))
+        # Actual end date
+        actual_end_dt = task_detail_dict.get('actual_end_date_raw')
+        if actual_end_dt:
+            self.actual_end_date_edit.setDate(QDate(actual_end_dt.year, actual_end_dt.month, actual_end_dt.day))
+        else:
+            self.actual_end_date_edit.setDate(QDate())
+            self.actual_end_date_edit.setSpecialValueText(" ")
+
+        # Description with proper formatting
+        description = task_detail_dict.get('description', '説明なし')
+        if description:
+            # Replace newlines with HTML breaks for proper display
+            description_html = description.replace('\n', '<br>')
+            self.detail_description.setText(description_html)
+            self.detail_description.setTextFormat(Qt.RichText)
+        else:
+            self.detail_description.setText('説明なし')
+            self.detail_description.setTextFormat(Qt.PlainText)
         
+        # Comments list with better formatting
         self.comments_list_widget.clear()
         comments = task_detail_dict.get('comments', [])
-        for comment_data in comments:
-            # Assuming comment_data is a dict like {'id': 1, 'content': 'text', ...}
-            # Controller should format timestamp if needed.
-            item_text = comment_data.get('content', 'コメントなし')
-            item = QListWidgetItem(item_text)
-            item.setData(Qt.UserRole, comment_data.get('id')) # Store comment ID
-            self.comments_list_widget.addItem(item)
+        if not comments:
+             no_comment_item = QListWidgetItem("コメントはありません。")
+             no_comment_item.setForeground(QColor('gray'))
+             self.comments_list_widget.addItem(no_comment_item)
+        else:
+            for comment_data in comments:
+                # Format: "{timestamp} - {text}"
+                item_text = f"{comment_data.get('task_id', '不明')} - {comment_data.get('content', 'コメントなし')}"
+                item = QListWidgetItem(item_text)
+                item.setData(Qt.UserRole, comment_data.get('id'))
+                self.comments_list_widget.addItem(item)
 
-        self.edit_task_btn.setEnabled(True)
-        self.status_change_btn.setEnabled(True)
-        self.delete_task_btn.setEnabled(True)
-        self.comment_input.setEnabled(True)
-        self.add_comment_btn.setEnabled(True)
-        # Keep actuals disabled as they are not implemented in backend
-        # self.detail_actual_time_spin.setEnabled(True)
-        # self.actual_start_date_edit.setEnabled(True)
-        # self.actual_end_date_edit.setEnabled(task_detail_dict.get('status') == '完了')
+        # Enable/disable UI elements based on task selection and status
+        is_task_selected = self.current_detail_task_id is not None
+        self.edit_task_btn.setEnabled(is_task_selected)
+        self.status_change_btn.setEnabled(is_task_selected)
+        self.delete_task_btn.setEnabled(is_task_selected)
+        self.comment_input.setEnabled(is_task_selected)
+        self.add_comment_btn.setEnabled(is_task_selected)
+        self.detail_actual_time_spin.setEnabled(is_task_selected)
+        self.actual_start_date_edit.setEnabled(is_task_selected)
+        
+        # Original logic: actual_end_date_edit is enabled only if task is completed
+        self.actual_end_date_edit.setEnabled(is_task_selected and is_task_completed)
+        if not (is_task_selected and is_task_completed) and not actual_end_dt : # if not enabled and no date, show blank
+            self.actual_end_date_edit.setDate(QDate())
+            self.actual_end_date_edit.setSpecialValueText(" ")
 
 
     def update_filter_label(self, label_text):

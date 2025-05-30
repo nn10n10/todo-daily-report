@@ -39,96 +39,105 @@ class AddTaskDialog(QDialog):
         layout = QFormLayout(self)
 
         self.title_edit = QLineEdit()
-        layout.addRow('タイトル*:', self.title_edit) # 必須マーク
-        
-        # タイトル入力フィールドで Enter キーが押されたときのイベント処理
-        self.title_edit.textChanged.connect(self.reset_title_style)
+        layout.addRow('タイトル:', self.title_edit)
 
-        # --- 予定期間 ---
-        period_layout = QHBoxLayout()
+        # Add the date inputs
         self.start_date_edit = QDateEdit()
         self.start_date_edit.setCalendarPopup(True)
         self.start_date_edit.setDate(QDate.currentDate())
-        self.start_date_edit.setDisplayFormat('yyyy/MM/dd')
-        self.due_date_edit = QDateEdit() # 名前変更: date_edit -> due_date_edit
+        layout.addRow('開始日:', self.start_date_edit)
+
+        self.due_date_edit = QDateEdit()
         self.due_date_edit.setCalendarPopup(True)
         self.due_date_edit.setDate(QDate.currentDate())
-        self.due_date_edit.setDisplayFormat('yyyy/MM/dd')
-        period_layout.addWidget(self.start_date_edit)
-        period_layout.addWidget(QLabel("～"))
-        period_layout.addWidget(self.due_date_edit)
-        layout.addRow('予定期間:', period_layout)
-        # ----------------
+        layout.addRow('期限日:', self.due_date_edit)
 
-        # --- 状態選択を追加 ---
+        # Add status dropdown
         self.status_combo = QComboBox()
-        self.status_combo.addItems(['未着手', '進行中', '完了'])
+        self.status_combo.addItems(['未着手', '進行中', '完了', '遅延'])
         layout.addRow('状態:', self.status_combo)
 
+        # Add repeat dropdown
         self.repeat_combo = QComboBox()
         self.repeat_combo.addItems(['なし', '毎日', '毎週', '毎月'])
         layout.addRow('繰り返し:', self.repeat_combo)
 
+        # Add project dropdown
         self.project_combo = QComboBox()
-        self.project_combo.addItem('なし')
-        self.project_combo.addItems(self.projects)
-        self.project_combo.setEditable(True)
+        self.project_combo.addItem('なし')  # No project
+        if self.projects:
+            for project in self.projects:
+                if project and project != 'なし':  # Skip null or empty project names
+                    self.project_combo.addItem(project)
         layout.addRow('プロジェクト:', self.project_combo)
 
+        # Add task description field
         self.description_edit = QTextEdit()
         layout.addRow('説明:', self.description_edit)
 
-        # --- 予定時間を追加 ---
-        self.estimated_time_spin = QDoubleSpinBox() # QDoubleSpinBoxを使用
-        self.estimated_time_spin.setSuffix(" h") # 単位表示
-        self.estimated_time_spin.setDecimals(1) # 小数点以下1桁
-        self.estimated_time_spin.setSingleStep(0.5) # 0.5時間刻み        self.estimated_time_spin.setRange(0, 999) # 範囲設定
+        # Time estimation controls
+        self.estimated_time_spin = QDoubleSpinBox()
+        self.estimated_time_spin.setRange(0, 999.9)
+        self.estimated_time_spin.setDecimals(1)
+        self.estimated_time_spin.setSuffix(" h")
         layout.addRow('予定時間:', self.estimated_time_spin)
-        
-        # --- リマインダー設定を追加 ---
+
+        # Actual time controls
+        self.actual_time_spin = QDoubleSpinBox()
+        self.actual_time_spin.setRange(0, 999.9)
+        self.actual_time_spin.setDecimals(1)
+        self.actual_time_spin.setSuffix(" h")
+        layout.addRow('実績時間:', self.actual_time_spin)
+
+        # リマインダー設定（グループボックス内）
         reminder_group = QGroupBox("リマインダー設定")
         reminder_layout = QVBoxLayout()
         
-        self.reminder_enabled_checkbox = QCheckBox("このタスクのリマインダーを有効にする")
-        self.reminder_enabled_checkbox.setChecked(True)
+        # グローバル設定の取得
+        reminder_settings = get_reminder_settings()
+        global_enabled = reminder_settings.get('enabled', True)
+        global_timing = reminder_settings.get('default_timing', 0)
+        
+        # タスク固有の設定（編集時のみ）
+        self.task_reminder_enabled = global_enabled
+        self.task_reminder_days = None  # None means use global setting
+        
+        # リマインダー有効化チェックボックス
+        self.reminder_enabled_checkbox = QCheckBox("リマインダーを有効にする")
+        self.reminder_enabled_checkbox.setChecked(self.task_reminder_enabled)
         reminder_layout.addWidget(self.reminder_enabled_checkbox)
         
-        custom_timing_layout = QHBoxLayout()
-        self.custom_timing_checkbox = QCheckBox("カスタム時間を設定")
+        # タイミング設定用のHBoxLayout
+        timing_layout = QHBoxLayout()
+        
+        # カスタムタイミングのチェックボックス
+        self.custom_timing_checkbox = QCheckBox("カスタム通知タイミング：")
         self.custom_timing_checkbox.stateChanged.connect(self.toggle_custom_timing)
+        timing_layout.addWidget(self.custom_timing_checkbox)
+        
+        # カスタムタイミングのスピンボックス
         self.custom_timing_spinbox = QSpinBox()
-        self.custom_timing_spinbox.setMinimum(0)
-        self.custom_timing_spinbox.setMaximum(30)  # 最大30日前まで
-        self.custom_timing_spinbox.setSuffix(" 日前")
-        self.custom_timing_spinbox.setValue(0)  # デフォルト値（当日）
-        self.custom_timing_spinbox.setEnabled(False)
+        self.custom_timing_spinbox.setRange(0, 30)  # 0-30日前
+        self.custom_timing_spinbox.setSuffix("日前")
+        self.custom_timing_spinbox.setValue(global_timing)  # グローバル設定をデフォルト値として使用
+        self.custom_timing_spinbox.setEnabled(False)  # 初期状態では無効
+        timing_layout.addWidget(self.custom_timing_spinbox)
         
-        custom_timing_layout.addWidget(self.custom_timing_checkbox)
-        custom_timing_layout.addWidget(self.custom_timing_spinbox)
-        custom_timing_layout.addStretch()
-        
-        reminder_layout.addLayout(custom_timing_layout)
+        reminder_layout.addLayout(timing_layout)
         reminder_group.setLayout(reminder_layout)
-        layout.addRow('', reminder_group)
-          # グローバル設定を取得して表示
-        global_settings = get_reminder_settings()
-        reminder_info = QLabel(f"(グローバル設定: {global_settings['default_timing']}日前)")
-        reminder_info.setStyleSheet("color: #666;")
-        reminder_layout.addWidget(reminder_info)
-        # ----------------------------
+        layout.addRow(reminder_group)
 
+        # Add buttons
         button_layout = QHBoxLayout()
-        self.cancel_button = QPushButton('キャンセル')
-        self.cancel_button.clicked.connect(self.reject)
         self.add_button = QPushButton('追加')
         self.add_button.clicked.connect(self.accept)
-        button_layout.addWidget(self.cancel_button)
         button_layout.addWidget(self.add_button)
+        
+        self.cancel_button = QPushButton('キャンセル')
+        self.cancel_button.clicked.connect(self.reject)
+        button_layout.addWidget(self.cancel_button)
+        
         layout.addRow('', button_layout)
-
-    def reset_title_style(self):
-        """タイトル入力欄のスタイルをリセット"""
-        self.title_edit.setStyleSheet("")
 
     def toggle_custom_timing(self, state):
         """カスタム時間設定の有効/無効を切り替える"""
@@ -144,7 +153,7 @@ class AddTaskDialog(QDialog):
         
         # 親クラスの accept メソッドを呼び出して、ダイアログを閉じる
         super().accept()
-
+        
     def get_task_data(self):
         repeat_map = {
             'なし': None,
@@ -156,10 +165,11 @@ class AddTaskDialog(QDialog):
         project = self.project_combo.currentText()
         if project == 'なし':
             project = ''
-              # リマインダー設定取得
+        
+        # リマインダー設定取得
         reminder_enabled = self.reminder_enabled_checkbox.isChecked()
         reminder_days = self.custom_timing_spinbox.value() if self.custom_timing_checkbox.isChecked() else None
-
+        
         return {
             'title': self.title_edit.text(),
             'start_date': self.start_date_edit.date().toString('yyyy/MM/dd'), # 開始日を取得
@@ -186,92 +196,74 @@ class EditTaskDialog(AddTaskDialog):
         if not self.task:
             return
 
-        self.title_edit.setText(self.task.title)
+        self.title_edit.setText(self.task.title or "") # Handle None title
+
+        # Helper to set QDateEdit from datetime or date object
+        def _set_qdate_edit(q_date_edit_widget, dt_obj):
+            if dt_obj and hasattr(dt_obj, 'year') and hasattr(dt_obj, 'month') and hasattr(dt_obj, 'day'):
+                q_date_edit_widget.setDate(QDate(dt_obj.year, dt_obj.month, dt_obj.day))
+                q_date_edit_widget.setSpecialValueText("") # Clear special text if date is valid
+            else:
+                q_date_edit_widget.setDate(QDate()) # Invalid or None date
+                q_date_edit_widget.setSpecialValueText(" ") # Show as blank
 
         # --- 予定期間を設定 ---
-        try:
-            if self.task.start_date:
-                # datetime オブジェクトの場合はそのまま使用
-                if hasattr(self.task.start_date, 'year'):
-                    self.start_date_edit.setDate(QDate(self.task.start_date.year, self.task.start_date.month, self.task.start_date.day))
-                # 文字列の場合は適切にパース
-                else:
-                    # ISO形式のTを含む日付を処理
-                    start_part = self.task.start_date.split('T')[0] if 'T' in self.task.start_date else self.task.start_date
-                    # スラッシュとハイフンの両方に対応
-                    if '/' in start_part:
-                        start_date_parts = start_part.split('/')
-                    elif '-' in start_part:
-                        start_date_parts = start_part.split('-')
-                    else:
-                        raise ValueError(f"未対応の日付形式: {start_part}")
-                    
-                    self.start_date_edit.setDate(QDate(int(start_date_parts[0]), int(start_date_parts[1]), int(start_date_parts[2])))
-            else:
-                self.start_date_edit.setDate(QDate.currentDate()) # なければ今日
-        except (ValueError, IndexError, AttributeError) as e:
-            print(f"警告: 不正な開始日付形式 '{getattr(self.task, 'start_date', 'N/A')}'。今日の日付を使用します。エラー: {e}")
-            self.start_date_edit.setDate(QDate.currentDate())
+        _set_qdate_edit(self.start_date_edit, getattr(self.task, 'start_date', None))
+        _set_qdate_edit(self.due_date_edit, getattr(self.task, 'due_date', None))
+        
+        # --- 状態と完了 ---
+        status = getattr(self.task, 'status', '未着手')
+        index = self.status_combo.findText(status)
+        if index >= 0:
+            self.status_combo.setCurrentIndex(index)
 
-        try:
-            if self.task.due_date:
-                # datetime オブジェクトの場合はそのまま使用
-                if hasattr(self.task.due_date, 'year'):
-                    self.due_date_edit.setDate(QDate(self.task.due_date.year, self.task.due_date.month, self.task.due_date.day))
-                # 文字列の場合は適切にパース
-                else:
-                    # ISO形式のTを含む日付を処理
-                    date_part = self.task.due_date.split('T')[0] if 'T' in self.task.due_date else self.task.due_date
-                    # スラッシュとハイフンの両方に対応
-                    if '/' in date_part:
-                        due_date_parts = date_part.split('/')
-                    elif '-' in date_part:
-                        due_date_parts = date_part.split('-')
-                    else:
-                        raise ValueError(f"未対応の日付形式: {date_part}")
-                    
-                    self.due_date_edit.setDate(QDate(int(due_date_parts[0]), int(due_date_parts[1]), int(due_date_parts[2])))
-            else:
-                self.due_date_edit.setDate(QDate.currentDate()) # なければ今日
-        except (ValueError, IndexError, AttributeError) as e:
-            print(f"警告: 不正な終了日付(期限日)形式 '{getattr(self.task, 'due_date', 'N/A')}'。今日の日付を使用します。エラー: {e}")
-            self.due_date_edit.setDate(QDate.currentDate())
-        # ---------------------
-
-        # --- 状態を設定 ---
-        self.status_combo.setCurrentText(self.task.status)
-
-        repeat_map_inv = {
+        # --- 繰り返し ---
+        repeat_value_to_text = {
             None: 'なし',
             'daily': '毎日',
             'weekly': '毎週',
             'monthly': '毎月'
         }
-        self.repeat_combo.setCurrentText(repeat_map_inv.get(self.task.repeat, 'なし'))
+        repeat_setting = getattr(self.task, 'repeat', None)
+        repeat_text = repeat_value_to_text.get(repeat_setting, 'なし')
+        index = self.repeat_combo.findText(repeat_text)
+        if index >= 0:
+            self.repeat_combo.setCurrentIndex(index)
 
-        if self.task.project:
-            # プロジェクトがリストに存在するか確認
-            project_items = [self.project_combo.itemText(i) for i in range(self.project_combo.count())]
-            if self.task.project not in project_items:
-                # 存在しない場合は追加 (編集時に新しいプロジェクトが作成された場合など)
-                self.project_combo.addItem(self.task.project)
-            self.project_combo.setCurrentText(self.task.project)
-        else:
-            self.project_combo.setCurrentText('なし')
+        # --- プロジェクト ---
+        project = getattr(self.task, 'project', '') or ''
+        if not project:
+            project = 'なし'
+        index = self.project_combo.findText(project)
+        if index >= 0:
+            self.project_combo.setCurrentIndex(index)
 
-        self.description_edit.setPlainText(self.task.description)
+        # --- 説明 ---
+        self.description_edit.setPlainText(getattr(self.task, 'description', ""))
 
-        # --- 予定時間を設定 ---
-        # EditTaskDialog は AddTaskDialog を継承しているので QDoubleSpinBox は使えるはず
-        # ただし、AddTaskDialog に estimated_time_spin を追加する必要がある
-        if hasattr(self, 'estimated_time_spin') and hasattr(self.task, 'estimated_time'):
-            self.estimated_time_spin.setValue(self.task.estimated_time)
-            
-        # --- リマインダー設定を設定 ---
-        if hasattr(self.task, 'reminder_enabled'):
-            self.reminder_enabled_checkbox.setChecked(self.task.reminder_enabled)
-            
-        if hasattr(self.task, 'reminder_days') and self.task.reminder_days is not None:
+        # --- 時間関連 ---
+        self.estimated_time_spin.setValue(getattr(self.task, 'estimated_time', 0.0) or 0.0)
+        self.actual_time_spin.setValue(getattr(self.task, 'actual_time', 0.0) or 0.0)
+        
+        # --- リマインダー設定 ---
+        # タスク固有の設定を取得
+        task_reminder = get_task_reminder_setting(self.task.id)
+        self.reminder_enabled_checkbox.setChecked(task_reminder['enabled'])
+        
+        # カスタムタイミングが設定されている場合
+        if task_reminder['days'] is not None:  # None でない場合はカスタム設定
             self.custom_timing_checkbox.setChecked(True)
+            self.custom_timing_spinbox.setValue(task_reminder['days'])
             self.custom_timing_spinbox.setEnabled(True)
-            self.custom_timing_spinbox.setValue(self.task.reminder_days)
+        else:
+            self.custom_timing_checkbox.setChecked(False)
+            self.custom_timing_spinbox.setEnabled(False)
+
+    def get_task_data(self):
+        # 親クラスの get_task_data メソッドを呼び出して基本データを取得
+        task_data = super().get_task_data()
+        
+        # 実績時間など、編集ダイアログでのみ設定できる項目を追加
+        task_data['actual_time'] = self.actual_time_spin.value()
+        
+        return task_data
