@@ -24,7 +24,6 @@ class MainWindow(QMainWindow):
         # connect_signals is called at the end of setup_ui
 
     def setup_ui(self):
-        """初始化主窗口UI组件"""
         self.setWindowTitle('タスク管理ツール')
         self.setGeometry(100, 100, 1200, 700)
 
@@ -212,9 +211,7 @@ class MainWindow(QMainWindow):
 
         scroll_area.setWidget(self.detail_scroll_widget)
         detail_main_layout.addWidget(scroll_area)
-        detail_panel_widget.setLayout(detail_main_layout)
-
-        # --- Splitter ---
+        detail_panel_widget.setLayout(detail_main_layout)        # --- Splitter ---
         splitter = QSplitter(Qt.Horizontal)
         splitter.addWidget(nav_widget)
         splitter.addWidget(task_widget)
@@ -222,11 +219,10 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 3)
         splitter.setStretchFactor(2, 2)
-
+        
         main_layout.addWidget(splitter)
         self._connect_controller_signals() # Connect signals from controller to view slots
-        self.connect_ui_signals() # Connect UI element signals to controller slots or internal view handlers
-
+        self.connect_ui_signals() # Connect UI element signals to controller slots or internal view handlers    
     def setup_menu_bar(self):
         """セットアップメニューバー"""
         menu_bar = self.menuBar()
@@ -255,11 +251,7 @@ class MainWindow(QMainWindow):
         debug_menu.addAction(self.show_settings_action)
         
         self.check_reminder_action = QAction('リマインダーチェックを実行', self)
-        debug_menu.addAction(self.check_reminder_action)
-        
-        self.reminder_status_action = QAction('リマインダー状態確認', self)
-        debug_menu.addAction(self.reminder_status_action)
-
+        debug_menu.addAction(self.check_reminder_action)    
     def _connect_controller_signals(self):
         """Connect signals from the controller to the view's slots."""
         self.controller.task_list_updated.connect(self.update_task_list_display)
@@ -269,7 +261,6 @@ class MainWindow(QMainWindow):
         self.controller.error_occurred.connect(self.show_error)
 
     def connect_ui_signals(self): # Renamed from connect_signals
-        """连接UI事件到控制器槽或内部处理器"""
         # Menu actions
         self.settings_action.triggered.connect(self.controller.open_backlog_settings)
         self.reminder_settings_action_menu.triggered.connect(self.controller.open_reminder_settings)
@@ -277,7 +268,7 @@ class MainWindow(QMainWindow):
         self.log_action.triggered.connect(self.controller.show_log_dialog)
         self.show_settings_action.triggered.connect(self.controller.show_app_settings_dialog)
         self.check_reminder_action.triggered.connect(self.controller.debug_check_reminders)
-        self.reminder_status_action.triggered.connect(self.controller.show_reminder_status_dialog)
+        # self.reminder_status_action.triggered.connect(self.controller.show_reminder_status_dialog)
 
         # Nav buttons
         for label, button in self.nav_buttons.items():
@@ -428,16 +419,11 @@ class MainWindow(QMainWindow):
         if not item: # selection cleared
             return
         project_text = item.text()
-        # 原始 task_manager.py 中项目列表不包含 "すべてのタスク"
-        # "すべてのタスク" 是导航按钮的功能
-        # 项目列表中的 "なし" 代表没有项目的任务
         if project_text == "なし":
-             self.controller.filter_by_project(None) # 或者 "なし" 字符串，取决于控制器如何处理
+             self.controller.filter_by_project(None) 
         elif project_text.startswith('📂 '):
             project_name = project_text.replace('📂 ', '').strip()
             self.controller.filter_by_project(project_name)
-        # else: # Potentially "すべてのプロジェクト" if added, but original didn't have it in list
-            # self.controller.filter_all_tasks() # Or a specific controller method for "all projects" from list
 
     def show_project_context_menu(self, position):
         """プロジェクトリスト上での右クリックメニューを表示する"""

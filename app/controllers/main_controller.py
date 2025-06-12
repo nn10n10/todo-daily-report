@@ -4,6 +4,7 @@ from app.core.services.task_service import TaskService
 from app.models.task import Task as TaskModel # To use TaskModel.repeat_display_text
 from ui.dialogs.task_dialogs import AddTaskDialog, EditTaskDialog
 from datetime import datetime, date
+from app.controllers.filter_controller import FilterController
 
 class MainController(QObject):
     task_list_updated = pyqtSignal(list)
@@ -16,8 +17,11 @@ class MainController(QObject):
         super().__init__()
         self.task_service = TaskService()
         self.view = view
-        self.current_active_filter = "すべてのタスク" # Tracks the main filter type like "今日任务", "项目"
-        self.current_project_filter_name = None # Specific project name if filter is "项目"
+        self.filter_controller = FilterController(self)
+        # Connect filter controller signals to our signals to forward them
+        self.filter_controller.task_list_updated.connect(self.task_list_updated)
+        self.filter_controller.filter_label_updated.connect(self.filter_label_updated)
+        self.filter_controller.error_occurred.connect(self.error_occurred)
         self.load_initial_data()
 
     def _parse_date(self, date_str_or_qdate):
@@ -117,19 +121,16 @@ class MainController(QObject):
             'source': task_orm.source,
             'issue_key': task_orm.issue_key,
             'source_url': task_orm.source_url,
-            'backlog_project_id': task_orm.backlog_project_id,
-
+            'backlog_project_id': task_orm.backlog_project_id,            
             'reminder_enabled': task_orm.reminder_enabled,
             'reminder_days': task_orm.reminder_days
         }
-
+        
     def load_initial_data(self):
         print("Controller: Loading initial data...")
         try:
-            # Default to "すべてのタスク" on initial load
-            self.current_active_filter = "すべてのタスク"
-            self.current_project_filter_name = None
-            self._apply_filters_and_update_view() # Will use current_active_filter
+            # Default to "すべてのタスク" on initial load - delegated to filter controller
+            self.filter_controller.filter_all_tasks()
 
             projects = self.task_service.get_all_project_names()
             self.project_list_updated.emit(projects)
@@ -138,69 +139,31 @@ class MainController(QObject):
             self.error_occurred.emit(f"初期データの読み込みに失敗しました: {e}")
             print(f"Error loading initial data: {e}")
 
+    # Delegate to filter controller
     def _apply_filters_and_update_view(self):
-        """Applies current filters and updates the view. Filter label is set by calling methods."""
-        try:
-            # Determine filter label based on current_active_filter and current_project_filter_name
-            filter_label_text = "🗃️ すべてのタスク" # Default
-            if self.current_active_filter == "今日任务":
-                filter_label_text = "🗓️ 今日のタスク"
-            elif self.current_active_filter == "未完成":
-                filter_label_text = "🏃 未完了タスク"
-            elif self.current_active_filter == "已完成":
-                filter_label_text = "✅ 完了したタスク"
-            elif self.current_active_filter == "项目" and self.current_project_filter_name:
-                filter_label_text = f"📂 プロジェクト: {self.current_project_filter_name}"
-            
-            print(f"Calling get_tasks_by_filter with current_filter={self.current_active_filter}, project_name_filter={self.current_project_filter_name}")
-            tasks_orm = self.task_service.get_tasks_by_filter(
-                current_filter=self.current_active_filter,
-                project_name_filter=self.current_project_filter_name
-            )
-            tasks_for_view = [self._format_task_for_view(t) for t in tasks_orm]
-            self.task_list_updated.emit(tasks_for_view)
-            self.filter_label_updated.emit(filter_label_text)
-        except Exception as e:
-            import traceback
-            self.error_occurred.emit(f"タスクのフィルタリング中にエラーが発生しました: {e}")
-            print(f"Error applying filters: {e}")
-            print(f"Error details: {traceback.format_exc()}")
+        """Delegates to filter controller to apply current filters and update the view."""
+        self.filter_controller._apply_filters_and_update_view()
+
+    # Filter method delegations to filter controller
     def filter_today_tasks(self):
-        print("Controller: filter_today_tasks called")
-        self.current_active_filter = "今日任务"
-        self.current_project_filter_name = None
-        self._apply_filters_and_update_view()
+        print("Controller: Delegating filter_today_tasks to FilterController")
+        self.filter_controller.filter_today_tasks()
 
     def filter_all_tasks(self):
-        print("Controller: filter_all_tasks called")
-        self.current_active_filter = "すべてのタスク"
-        self.current_project_filter_name = None
-        self._apply_filters_and_update_view()
+        print("Controller: Delegating filter_all_tasks to FilterController")
+        self.filter_controller.filter_all_tasks()
 
     def filter_incomplete_tasks(self):
-        print("Controller: filter_incomplete_tasks called")
-        self.current_active_filter = "未完成"
-        self.current_project_filter_name = None
-        self._apply_filters_and_update_view()
+        print("Controller: Delegating filter_incomplete_tasks to FilterController")
+        self.filter_controller.filter_incomplete_tasks()
 
     def filter_completed_tasks(self):
-        print("Controller: filter_completed_tasks called")
-        self.current_active_filter = "已完成"
-        self.current_project_filter_name = None
-        self._apply_filters_and_update_view()
+        print("Controller: Delegating filter_completed_tasks to FilterController")
+        self.filter_controller.filter_completed_tasks()
         
-    def filter_by_project(self, project_name_from_view: str):        # project_name_from_view might have "📂 " prefix or be "🗃️ すべてのタスク"
-        print(f"Controller: filter_by_project called for '{project_name_from_view}'")
-        if project_name_from_view == "🗃️ すべてのタスク":
-            self.filter_all_tasks()
-        else:
-            # Assuming project_name_from_view is "📂 Project Name" or just "Project Name" or "なし"
-            cleaned_project_name = project_name_from_view.replace('📂 ', '').strip()
-            self.current_active_filter = "项目"
-            self.current_project_filter_name = cleaned_project_name if cleaned_project_name != "なし" else None # Store None for "なし"
-            if cleaned_project_name == "なし": # For label consistency
-                 self.current_project_filter_name = "なし" # Keep "なし" for label
-            self._apply_filters_and_update_view()
+    def filter_by_project(self, project_name_from_view: str):
+        print(f"Controller: Delegating filter_by_project to FilterController for '{project_name_from_view}'")
+        self.filter_controller.filter_by_project(project_name_from_view)
 
 
     def add_task_dialog(self):
@@ -257,8 +220,7 @@ class MainController(QObject):
         except Exception as e:
             self.error_occurred.emit(f"タスク詳細の取得エラー: {e}")
             print(f"Error selecting task {task_id}: {e}")
-            self.task_detail_updated.emit({})
-
+            self.task_detail_updated.emit({})        
     def handle_task_completion_change(self, task_id: int, is_completed: bool):
         print(f"Controller: handle_task_completion_change for {task_id}, completed: {is_completed}")
         try:
@@ -285,7 +247,7 @@ class MainController(QObject):
 
             updated_task = self.task_service.update_task(task_id, **update_params)
 
-            if updated_task:                # Handle repeating tasks logic from original task_manager.py
+            if updated_task:# Handle repeating tasks logic from original task_manager.py
                 if is_completed and updated_task.repeat:
                     next_due_date = updated_task.get_next_repeat_date()
                     if next_due_date:
@@ -311,9 +273,8 @@ class MainController(QObject):
                         self.task_service.add_comment_to_task(
                             task_id,
                             f"次回の繰り返しタスクを作成: {next_due_date.strftime('%Y/%m/%d')}"
-                        )
-
-                self._apply_filters_and_update_view() # Refresh list based on current filter
+                        )                
+                        self._apply_filters_and_update_view() # Refresh list based on current filter
                 self.select_task(task_id) # Refresh details of the (now completed/uncompleted) task
             else:
                 self.error_occurred.emit("タスク完了状態の更新に失敗しました。")
@@ -403,7 +364,7 @@ class MainController(QObject):
                     self.error_occurred.emit("タスク状態の更新に失敗しました。")
             except Exception as e:
                 self.error_occurred.emit(f"タスク状態の更新エラー: {e}")
-                print(f"Error changing task status: {e}")
+                print(f"Error changing task status: {e}")    
 
     def delete_task_confirmation(self, task_id: int, task_title:str = None):
         print(f"Controller: delete_task_confirmation for task_id {task_id}")
@@ -618,8 +579,11 @@ class MainController(QObject):
                 
                 print(f"Renamed project '{old_project_name}' to '{new_project_name}' for {updated_count} tasks.")
                 self.load_initial_data() 
-                if self.current_active_filter == "项目" and self.current_project_filter_name == old_project_name:
-                    self.filter_by_project(new_project_name)
+                
+                # Check if we need to update the current filter
+                filter_state = self.filter_controller.get_current_filter_state()
+                if filter_state["current_active_filter"] == "项目" and filter_state["current_project_filter_name"] == old_project_name:
+                    self.filter_controller.filter_by_project(new_project_name)
 
             except Exception as e:
                 self.error_occurred.emit(f"プロジェクト名の変更に失敗しました: {e}")
@@ -647,8 +611,11 @@ class MainController(QObject):
                         updated_count +=1
                 print(f"Removed project '{project_name}' from {updated_count} tasks.")
                 self.load_initial_data()
-                if self.current_active_filter == "项目" and self.current_project_filter_name == project_name:
-                    self.filter_all_tasks() 
+                
+                # Check if we need to update the current filter
+                filter_state = self.filter_controller.get_current_filter_state()
+                if filter_state["current_active_filter"] == "项目" and filter_state["current_project_filter_name"] == project_name:
+                    self.filter_controller.filter_all_tasks()
             except Exception as e:
                 self.error_occurred.emit(f"プロジェクトの削除に失敗しました: {e}")
 

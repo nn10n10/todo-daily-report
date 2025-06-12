@@ -1,4 +1,4 @@
 from sqlalchemy.ext.declarative import declarative_base
 
-# SQLAlchemy的声明基类，所有模型继承此类
+# SQLAlchemy
 Base = declarative_base()

@@ -5,7 +5,6 @@ class CustomDateTime(TypeDecorator):
     impl = String
     
     def process_bind_param(self, value, dialect):
-        """将Python对象转换为数据库值"""
         if value is None:
             return None
         if isinstance(value, datetime):
@@ -13,8 +12,6 @@ class CustomDateTime(TypeDecorator):
         return value
     
     def process_result_value(self, value, dialect):
-        """将数据库值转换为Python对象"""
-        # 如果value是字符串并且包含'/'，尝试解析为datetime
         if isinstance(value, str) and '/' in value:
             try:
                 return datetime.strptime(value, '%Y/%m/%d')
