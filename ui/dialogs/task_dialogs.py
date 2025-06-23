@@ -4,15 +4,15 @@ from PyQt5.QtWidgets import (
     QGroupBox, QVBoxLayout
 )
 from PyQt5.QtCore import QDate, Qt
-from database.reminder_manager import get_reminder_settings, get_task_reminder_setting
 
 # --- AddTaskDialog ---
 class AddTaskDialog(QDialog):
-    def __init__(self, projects=None, parent=None):
+    def __init__(self, projects=None, reminder_settings=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('新しいタスクを追加')
         self.setMinimumWidth(400)
         self.projects = projects or []
+        self.reminder_settings = reminder_settings or {'enabled': True, 'default_timing': 1}
         self.setup_ui()
 
     def keyPressEvent(self, event):
@@ -94,9 +94,8 @@ class AddTaskDialog(QDialog):
         reminder_layout = QVBoxLayout()
         
         # グローバル設定の取得
-        reminder_settings = get_reminder_settings()
-        global_enabled = reminder_settings.get('enabled', True)
-        global_timing = reminder_settings.get('default_timing', 0)
+        global_enabled = self.reminder_settings.get('enabled', True)
+        global_timing = self.reminder_settings.get('default_timing', 0)
         
         # タスク固有の設定（編集時のみ）
         self.task_reminder_enabled = global_enabled
@@ -185,10 +184,11 @@ class AddTaskDialog(QDialog):
 
 # --- EditTaskDialog ---
 class EditTaskDialog(AddTaskDialog):
-    def __init__(self, task=None, projects=None, parent=None):
-        super().__init__(projects=projects, parent=parent)
+    def __init__(self, task=None, projects=None, reminder_settings=None, task_reminder_settings=None, parent=None):
+        super().__init__(projects=projects, reminder_settings=reminder_settings, parent=parent)
         self.setWindowTitle('タスクを編集')
         self.task = task
+        self.task_reminder_settings = task_reminder_settings or {'enabled': True, 'days': None}
         self.fill_task_data()
         self.add_button.setText('更新') # ボタンテキスト変更
 
@@ -247,7 +247,7 @@ class EditTaskDialog(AddTaskDialog):
         
         # --- リマインダー設定 ---
         # タスク固有の設定を取得
-        task_reminder = get_task_reminder_setting(self.task.id)
+        task_reminder = self.task_reminder_settings
         self.reminder_enabled_checkbox.setChecked(task_reminder['enabled'])
         
         # カスタムタイミングが設定されている場合

@@ -33,6 +33,20 @@ class Task(Base):
     def __repr__(self):
         return f"<Task(id={self.id}, title='{self.title}', status='{self.status}')>"    
     
+    @property
+    def completed_status(self):
+        """Property that returns True if status is '完了' for backward compatibility"""
+        return self.status == '完了'
+    
+    @completed_status.setter
+    def completed_status(self, value):
+        """Setter that updates both completed field and status for consistency"""
+        self.completed = value
+        if value:
+            self.status = '完了'
+        elif self.status == '完了':
+            self.status = '未着手'
+    
     def repeat_display_text(self):
         if not self.repeat:
             return "なし" # None or "なし"

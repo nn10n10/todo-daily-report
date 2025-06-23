@@ -27,7 +27,7 @@ class FilterController(QObject):
         """Applies current filters and updates the view. Filter label is set by calling methods."""
         try:            
             filter_label_text = "🗃️ すべてのタスク"  
-            if self.current_active_filter == "今日任务":
+            if self.current_active_filter == "今日のタスク":
                 filter_label_text = "🗓️ 今日のタスク"
             elif self.current_active_filter == "未完成":
                 filter_label_text = "🏃 未完了タスク"
@@ -53,7 +53,7 @@ class FilterController(QObject):
     def filter_today_tasks(self):
         """Filter tasks due today."""
         print("FilterController: filter_today_tasks called")
-        self.current_active_filter = "今日任务"
+        self.current_active_filter = "今日のタスク"
         self.current_project_filter_name = None
         self._apply_filters_and_update_view()
     

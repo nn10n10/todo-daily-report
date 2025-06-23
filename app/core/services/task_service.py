@@ -79,7 +79,7 @@ class TaskService:
             query = db.query(Task).options(joinedload(Task.comments))
             today = date.today()
             # "今日のタスク"フィルター条件の処理
-            if current_filter in ["今日任务", "今日のタスク"]:
+            if current_filter == "今日のタスク":
                 # 複雑なフィルタリングロジックを適用するためにすべてのタスクを取得
                 all_tasks = query.all()
                 final_today_tasks = []

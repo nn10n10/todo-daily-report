@@ -3,15 +3,15 @@ from PyQt5.QtWidgets import (
     QLabel, QSpinBox, QCheckBox, QPushButton, QGroupBox
 )
 from PyQt5.QtCore import Qt
-from database.reminder_manager import get_reminder_settings, update_reminder_settings
 
 class ReminderSettingsDialog(QDialog):
     """リマインダー設定ダイアログ"""
     
-    def __init__(self, parent=None):
+    def __init__(self, initial_settings=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle('リマインダー設定')
         self.setMinimumWidth(400)
+        self.initial_settings = initial_settings or {'enabled': True, 'default_timing': 1}
         self.setup_ui()
         self.load_settings()
         
@@ -54,7 +54,7 @@ class ReminderSettingsDialog(QDialog):
         cancel_button = QPushButton('キャンセル')
         cancel_button.clicked.connect(self.reject)
         save_button = QPushButton('保存')
-        save_button.clicked.connect(self.save_settings)
+        save_button.clicked.connect(self.accept) # Changed from self.save_settings
         save_button.setDefault(True)
         
         button_layout.addWidget(cancel_button)
@@ -64,18 +64,13 @@ class ReminderSettingsDialog(QDialog):
         layout.addLayout(button_layout)
         
     def load_settings(self):
-        """データベースから設定を読み込む"""
-        settings = get_reminder_settings()
-        self.enabled_checkbox.setChecked(settings['enabled'])
-        self.timing_spinbox.setValue(settings['default_timing'])
+        """渡された初期設定を読み込む"""
+        self.enabled_checkbox.setChecked(self.initial_settings.get('enabled', True))
+        self.timing_spinbox.setValue(self.initial_settings.get('default_timing', 1))
         
-    def save_settings(self):
-        """設定を保存する"""
-        enabled = self.enabled_checkbox.isChecked()
-        default_timing = self.timing_spinbox.value()
-        
-        if update_reminder_settings(enabled, default_timing):
-            self.accept()
-        else:
-            # エラー処理（必要に応じて）
-            pass
+    def get_settings(self):
+        """現在のUI設定を辞書として返す"""
+        return {
+            'enabled': self.enabled_checkbox.isChecked(),
+            'default_timing': self.timing_spinbox.value()
+        }

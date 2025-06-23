@@ -268,7 +268,6 @@ class MainWindow(QMainWindow):
         self.log_action.triggered.connect(self.controller.show_log_dialog)
         self.show_settings_action.triggered.connect(self.controller.show_app_settings_dialog)
         self.check_reminder_action.triggered.connect(self.controller.debug_check_reminders)
-        # self.reminder_status_action.triggered.connect(self.controller.show_reminder_status_dialog)
 
         # Nav buttons
         for label, button in self.nav_buttons.items():
@@ -293,8 +292,7 @@ class MainWindow(QMainWindow):
         # Middle panel signals
         self.add_task_btn_main.clicked.connect(self.controller.add_task_dialog)
         self.task_table_widget.customContextMenuRequested.connect(self.show_task_context_menu)
-        self.task_table_widget.currentItemChanged.connect(self.on_task_selection_changed)
-        # Checkbox stateChanged is connected dynamically in update_task_list_display
+        self.task_table_widget.itemSelectionChanged.connect(self.on_task_selection_changed)
 
         # Right panel signals
         self.comments_list_widget.customContextMenuRequested.connect(self.show_comment_context_menu)
@@ -303,18 +301,26 @@ class MainWindow(QMainWindow):
         self.status_change_btn.clicked.connect(self.on_status_change_button_clicked)
         self.delete_task_btn.clicked.connect(self.on_delete_task_button_clicked)
 
-    def on_task_selection_changed(self, current_item, previous_item):
+    def on_task_selection_changed(self):
         """Handles selection changes in the task table."""
-        if current_item:
-            row = current_item.row()
+        print("View: on_task_selection_changed triggered.")
+        selected_rows = self.task_table_widget.selectionModel().selectedRows()
+
+        if selected_rows:
+            row = selected_rows[0].row()
             task_id_item = self.task_table_widget.item(row, 1) # Title item stores ID in UserRole
             if task_id_item and task_id_item.data(Qt.UserRole) is not None:
                 task_id = task_id_item.data(Qt.UserRole)
-                self.controller.select_task(task_id)
+                print(f"View: Task ID {task_id} selected.")
+                if self.current_detail_task_id != task_id:
+                    self.controller.select_task(task_id)
             else:
-                self.clear_detail_panel() # Should not happen if UserRole is always set
+                print("View: Selected item has no task ID.")
+                self.controller.select_task(None)
         else:
-            self.clear_detail_panel()
+            print("View: Selection cleared.")
+            if self.current_detail_task_id is not None:
+                self.controller.select_task(None)
 
     def show_task_context_menu(self, position):
         """タスクリスト上での右クリックメニューを表示する"""
@@ -380,19 +386,20 @@ class MainWindow(QMainWindow):
         """Handles the 'Add Comment' button click."""
         if self.current_detail_task_id is not None:
             comment_text = self.comment_input.text().strip()
-            # Actual time and dates are not part of the simplified comment model for now.
-            # If they need to be saved, the controller's add_comment method and service
-            # would need to handle them, and Task model might need 'actuals' fields.
-            # For now, only send comment_text.
-            if comment_text: # Only add if there's text
-                self.controller.add_comment(self.current_detail_task_id, comment_text)
-                self.comment_input.clear()
-            else:
-                self.show_error("コメント内容は空にできません。")
+            actual_time = self.detail_actual_time_spin.value()
+            actual_start_qdate = self.actual_start_date_edit.date()
+            actual_end_qdate = self.actual_end_date_edit.date()
+            
+            self.controller.add_comment_and_save_actuals(
+                self.current_detail_task_id,
+                comment_text,
+                actual_time,
+                actual_start_qdate,
+                actual_end_qdate
+            )
+            self.comment_input.clear()
         else:
             self.show_error("コメントを追加するタスクが選択されていません。")
-
-
     def on_edit_task_button_clicked(self):
         if self.current_detail_task_id is not None:
             self.controller.edit_task_dialog(self.current_detail_task_id)
@@ -419,11 +426,16 @@ class MainWindow(QMainWindow):
         if not item: # selection cleared
             return
         project_text = item.text()
-        if project_text == "なし":
-             self.controller.filter_by_project(None) 
+        if project_text == "🗃️ すべてのタスク":
+            self.controller.filter_all_tasks()
+        elif project_text == "なし":
+            self.controller.filter_by_project(None) 
         elif project_text.startswith('📂 '):
             project_name = project_text.replace('📂 ', '').strip()
             self.controller.filter_by_project(project_name)
+        else:
+            # Handle other filter options
+            self.controller.filter_by_project(project_text)
 
     def show_project_context_menu(self, position):
         """プロジェクトリスト上での右クリックメニューを表示する"""
@@ -436,17 +448,15 @@ class MainWindow(QMainWindow):
             if project_name_with_icon == '🗃️ すべてのタスク':
                 return
 
-            project_name = project_name_with_icon.replace('📂 ', '').strip()
-
-            # These actions assume projects are managed entities.
+            project_name = project_name_with_icon.replace('📂 ', '').strip()            # These actions assume projects are managed entities.
             # If projects are just attributes of tasks, these operations are more complex.
             # Controller methods for these are placeholders for now.
             rename_action = QAction(f"プロジェクト '{project_name}' をリネーム", self)
-            rename_action.triggered.connect(lambda checked=False, p_name=project_name: self.controller.rename_project_dialog(p_name))
+            rename_action.triggered.connect(lambda checked=False, p_name=project_name: self.controller.rename_project(p_name))
             menu.addAction(rename_action)
 
             delete_action = QAction(f"プロジェクト '{project_name}' を削除", self)
-            delete_action.triggered.connect(lambda checked=False, p_name=project_name: self.controller.delete_project_confirmation(p_name))
+            delete_action.triggered.connect(lambda checked=False, p_name=project_name: self.controller.delete_project(p_name))
             menu.addAction(delete_action)
 
             if not menu.isEmpty():
@@ -676,20 +686,17 @@ class MainWindow(QMainWindow):
             for r_idx in range(self.task_table_widget.rowCount()):
                 id_item = self.task_table_widget.item(r_idx, 1)
                 if id_item and id_item.data(Qt.UserRole) == self.current_detail_task_id:
-                    # Block signals to prevent on_task_selection_changed from re-fetching if not needed
+                    # Block signals to prevent on_task_selection_changed from re-fetching
                     self.task_table_widget.blockSignals(True)
-                    self.task_table_widget.setCurrentItem(id_item)
+                    self.task_table_widget.selectRow(r_idx) # Select the entire row
                     self.task_table_widget.blockSignals(False)
-                    # The detail panel should have been updated by controller.task_detail_updated signal
-                    # if the task data itself changed. If only list changed, selection should just restore.
                     found_selected = True
                     break
             if not found_selected:
+                # If the selected task is no longer in the list (due to filter change), clear details
                 self.clear_detail_panel()
-                self.current_detail_task_id = None
-        elif not valid_tasks_data:
+        elif not valid_tasks_data: # If there are no tasks at all
             self.clear_detail_panel()
-            self.current_detail_task_id = None
 
 
     def update_project_list_display(self, project_names_list):
@@ -876,7 +883,7 @@ class MainWindow(QMainWindow):
         else:
             for comment_data in comments:
                 # Format: "{timestamp} - {text}"
-                item_text = f"{comment_data.get('task_id', '不明')} - {comment_data.get('content', 'コメントなし')}"
+                item_text = f"{comment_data.get('timestamp', '不明')} - {comment_data.get('content', 'コメントなし')}"
                 item = QListWidgetItem(item_text)
                 item.setData(Qt.UserRole, comment_data.get('id'))
                 self.comments_list_widget.addItem(item)
