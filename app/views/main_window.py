@@ -301,6 +301,17 @@ class MainWindow(QMainWindow):
         self.status_change_btn.clicked.connect(self.on_status_change_button_clicked)
         self.delete_task_btn.clicked.connect(self.on_delete_task_button_clicked)
 
+    def get_selected_task_ids(self) -> list[int]:
+        """Returns a list of selected task IDs from the table."""
+        selected_task_ids = []
+        selected_row_indexes = self.task_table_widget.selectionModel().selectedRows()
+        for model_index in selected_row_indexes:
+            row = model_index.row()
+            title_item = self.task_table_widget.item(row, 1) # Title item has UserRole with task ID
+            if title_item and title_item.data(Qt.UserRole) is not None:
+                selected_task_ids.append(title_item.data(Qt.UserRole))
+        return selected_task_ids
+
     def on_task_selection_changed(self):
         """Handles selection changes in the task table."""
         print("View: on_task_selection_changed triggered.")

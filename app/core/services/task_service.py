@@ -80,122 +80,33 @@ class TaskService:
             today = date.today()
             # "今日のタスク"フィルター条件の処理
             if current_filter == "今日のタスク":
-                # 複雑なフィルタリングロジックを適用するためにすべてのタスクを取得
-                all_tasks = query.all()
-                final_today_tasks = []
+                # 条件1: 開始日が今日以前で未完了のタスク
+                # 条件2: 期限日が今日以前で未完了のタスク（遅延含む）
+                # 条件3: 今日完了したタスク
                 
-                # 今日完了したタスクを確認するための日付文字列
-                today_str = today.strftime('%Y/%m/%d')
-                
-                for task in all_tasks:
-                    # 1. 期限日が今日以前の未完了タスク
-                    if task.due_date and not task.completed:
-                        due_date_obj = None
-                        
-                        if isinstance(task.due_date, datetime):
-                            due_date_obj = task.due_date.date()
-                        elif isinstance(task.due_date, date):
-                            due_date_obj = task.due_date
-                        elif isinstance(task.due_date, str):
-                            date_parsed = TaskService._parse_date_string(task.due_date)
-                            if date_parsed:
-                                due_date_obj = date_parsed.date()
-                                
-                        if due_date_obj and due_date_obj <= today:
-                            final_today_tasks.append(task)
-                            continue
-                    
-                    # 2. 繰り返し設定があり、次回の繰り返し日が今日以前のタスク
-                    elif task.repeat and not task.completed:
-                        next_due_date = task.get_next_repeat_date()
-                        if next_due_date:
-                            next_due_obj = None
-                            
-                            if isinstance(next_due_date, datetime):
-                                next_due_obj = next_due_date.date()
-                            elif isinstance(next_due_date, date):
-                                next_due_obj = next_due_date
-                            elif isinstance(next_due_date, str):
-                                date_parsed = TaskService._parse_date_string(next_due_date)
-                                if date_parsed:
-                                    next_due_obj = date_parsed.date()
-                                    
-                            if next_due_obj and next_due_obj <= today:
-                                final_today_tasks.append(task)
-                                continue
-                    
-                    # 3. 今日の日付が予定期間内（開始日～期限日）にある場合
-                    if task.start_date and task.due_date:
-                        start_date_obj = None
-                        due_date_obj = None
-                        
-                        # 開始日を datetime オブジェクトに変換
-                        if isinstance(task.start_date, datetime):
-                            start_date_obj = task.start_date.date()
-                        elif isinstance(task.start_date, date):
-                            start_date_obj = task.start_date
-                        elif isinstance(task.start_date, str):
-                            date_parsed = TaskService._parse_date_string(task.start_date)
-                            if date_parsed:
-                                start_date_obj = date_parsed.date()
-                        
-                        # 期限日を datetime オブジェクトに変換
-                        if isinstance(task.due_date, datetime):
-                            due_date_obj = task.due_date.date()
-                        elif isinstance(task.due_date, date):
-                            due_date_obj = task.due_date
-                        elif isinstance(task.due_date, str):
-                            date_parsed = TaskService._parse_date_string(task.due_date)
-                            if date_parsed:
-                                due_date_obj = date_parsed.date()
-                        
-                        # 開始日と期限日の両方が有効で、今日がその期間内にある場合
-                        if start_date_obj and due_date_obj:
-                            if start_date_obj <= today <= due_date_obj:
-                                final_today_tasks.append(task)
-                                continue
-                    
-                    # 4. 今日完了したタスク
-                    if task.completed:
-                        # 実績終了日がある場合、それが今日かチェック
-                        if task.actual_end_date:
-                            if isinstance(task.actual_end_date, datetime):
-                                if task.actual_end_date.date() == today:
-                                    final_today_tasks.append(task)
-                                    continue
-                            elif isinstance(task.actual_end_date, date):
-                                if task.actual_end_date == today:
-                                    final_today_tasks.append(task)
-                                    continue
-                            elif isinstance(task.actual_end_date, str):
-                                if task.actual_end_date.startswith(today_str):
-                                    final_today_tasks.append(task)
-                                    continue
-                        
-                        # 最新のコメントが今日付けのものがあるか確認
-                        if task.comments:
-                            try:
-                                latest_comment = sorted(task.comments, key=lambda c: c.timestamp if hasattr(c, 'timestamp') else '')[-1]
-                                if hasattr(latest_comment, 'timestamp'):
-                                    timestamp = latest_comment.timestamp
-                                    if isinstance(timestamp, datetime) and timestamp.date() == today:
-                                        final_today_tasks.append(task)
-                                        continue
-                                    elif isinstance(timestamp, str):
-                                        date_parsed = TaskService._parse_date_string(timestamp)
-                                        if date_parsed and date_parsed.date() == today:
-                                            final_today_tasks.append(task)
-                                            continue
-                            except (IndexError, ValueError, AttributeError) as e:
-                                print(f"コメントの処理中にエラーが発生しました: {e}")
-                
-                tasks = final_today_tasks
+                # SQLAlchemyのDate型にキャストして比較
+                today_filter = or_(
+                    and_(
+                        or_(
+                            cast(Task.start_date, SQLDate) <= today,
+                            cast(Task.due_date, SQLDate) <= today
+                        ),
+                        Task.status != '完了'
+                    ),
+                    and_(
+                        cast(Task.actual_end_date, SQLDate) == today,
+                        Task.status == '完了'
+                    )
+                )
+                query = query.filter(today_filter)
+                tasks = query.all()
             elif current_filter == "未完了タスク":
-                query = query.filter(Task.completed == False)
+                # Use status field instead of completed field for more accurate filtering
+                query = query.filter(Task.status != '完了')
                 tasks = query.all()
                 
             elif current_filter == "完了したタスク":
-                query = query.filter(Task.completed == True)
+                query = query.filter(Task.status == '完了')
                 tasks = query.all()
                 
             elif current_filter == "すべてのタスク":
@@ -205,17 +116,17 @@ class TaskService:
                 if project_name_filter == "なし":
                     query = query.filter(Task.project == None)
                 else:
-                    query = query.filter(Task.project == project_name_filter)
+                    # プロジェクト名の大文字小文字を区別せず、前後のスペースを無視してフィルタリング
+                    query = query.filter(sql_func.lower(sql_func.trim(Task.project)) == project_name_filter.strip().lower())
                 tasks = query.all()
                 
-            # 默认返回所有任务
             else:
                 tasks = query.all()            # Sorting logic from original task_manager.py
             # 1. completion_order (completed tasks last)
             # 2. due_date_order (tasks without due_date last, then by due_date)
             # 3. title_order            
             def sort_key(task_item: Task):
-                completion_order = 1 if task_item.completed else 0
+                completion_order = 1 if task_item.status == '完了' else 0
                 due_date_actual = None
                 if task_item.due_date:
                     if isinstance(task_item.due_date, datetime):

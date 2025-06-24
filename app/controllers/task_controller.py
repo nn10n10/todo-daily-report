@@ -249,7 +249,7 @@ class TaskController(QObject):
                         # Refresh project list if the deleted task was the last one for its project
                         if project_of_deleted_task:
                             remaining_tasks_in_project = self.task_service.get_tasks_by_filter(
-                                current_filter="项目",
+                                current_filter="プロジェクト",
                                 project_name_filter=project_of_deleted_task
                             )
                             if not remaining_tasks_in_project:
@@ -303,7 +303,7 @@ class TaskController(QObject):
                 if projects_affected:  # Only check if there were projects to check
                     for proj_name in projects_affected:
                         if proj_name:  # Ensure project name is not None
-                            remaining = self.task_service.get_tasks_by_filter("项目", proj_name)
+                            remaining = self.task_service.get_tasks_by_filter("プロジェクト", proj_name)
                             if not remaining:
                                 refreshed_projects = True
                                 break

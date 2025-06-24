@@ -12,7 +12,9 @@ def main():
     controller = MainController()
     
     main_window = MainWindow(controller)
+    controller.view = main_window # Set the view for the controller
     main_window.show()
+    controller.load_initial_data() # Load data after view is shown
     
     sys.exit(app.exec_())
 

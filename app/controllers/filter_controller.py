@@ -15,7 +15,7 @@ class FilterController(QObject):
         self.task_service = TaskService()
         self.main_controller = main_controller
         self.current_active_filter = "すべてのタスク"  
-        self.current_project_filter_name = None  
+        self.current_project_filter_name = None
     
     def _format_task_for_view(self, task_orm_object):
         """Delegate to main controller for formatting tasks."""
@@ -29,11 +29,11 @@ class FilterController(QObject):
             filter_label_text = "🗃️ すべてのタスク"  
             if self.current_active_filter == "今日のタスク":
                 filter_label_text = "🗓️ 今日のタスク"
-            elif self.current_active_filter == "未完成":
+            elif self.current_active_filter == "未完了タスク":
                 filter_label_text = "🏃 未完了タスク"
             elif self.current_active_filter == "完了したタスク":
                 filter_label_text = "✅ 完了したタスク"
-            elif self.current_active_filter == "项目" and self.current_project_filter_name:
+            elif self.current_active_filter == "プロジェクト" and self.current_project_filter_name:
                 filter_label_text = f"📂 プロジェクト: {self.current_project_filter_name}"
             
             print(f"FilterController: Calling get_tasks_by_filter with current_filter={self.current_active_filter}, project_name_filter={self.current_project_filter_name}")
@@ -67,7 +67,7 @@ class FilterController(QObject):
     def filter_incomplete_tasks(self):
         """Filter to show incomplete tasks."""
         print("FilterController: filter_incomplete_tasks called")
-        self.current_active_filter = "未完成"
+        self.current_active_filter = "未完了タスク"
         self.current_project_filter_name = None
         self._apply_filters_and_update_view()
 
@@ -91,7 +91,7 @@ class FilterController(QObject):
         else:
             # Assuming project_name_from_view is "📂 Project Name" or just "Project Name" or "なし"
             cleaned_project_name = project_name_from_view.replace('📂 ', '').strip()
-            self.current_active_filter = "项目"
+            self.current_active_filter = "プロジェクト"
             self.current_project_filter_name = cleaned_project_name if cleaned_project_name != "なし" else None  # Store None for "なし"
             if cleaned_project_name == "なし":  # For label consistency
                 self.current_project_filter_name = "なし"  # Keep "なし" for label

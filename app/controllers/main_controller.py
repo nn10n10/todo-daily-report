@@ -9,6 +9,7 @@ from app.controllers.filter_controller import FilterController
 from app.controllers.format_controller import FormatController
 from app.controllers.comment_controller import CommentController
 from app.controllers.reminder_controller import ReminderController
+from app.controllers.report_controller import ReportController
 
 class MainController(QObject):
     task_list_updated = pyqtSignal(list)
@@ -30,7 +31,7 @@ class MainController(QObject):
         self.filter_controller.error_occurred.connect(self.error_occurred)        # Connect task controller signals to our signals to forward them
         self.task_controller.error_occurred.connect(self.error_occurred)
         self.task_controller.task_detail_updated.connect(self.task_detail_updated)
-        self.load_initial_data()
+        # self.load_initial_data()
 
     def _parse_date(self, date_str_or_qdate):
         return self.format_controller.parse_date(date_str_or_qdate)
@@ -154,7 +155,7 @@ class MainController(QObject):
                 return
 
             try:
-                tasks_to_update = self.task_service.get_tasks_by_filter("项目", old_project_name)
+                tasks_to_update = self.task_service.get_tasks_by_filter("プロジェクト", old_project_name)
                 updated_count = 0
                 for task_item in tasks_to_update:
                     updated = self.task_service.update_task(task_item.id, project=new_project_name)
@@ -166,7 +167,7 @@ class MainController(QObject):
                 
                 # Check if we need to update the current filter
                 filter_state = self.filter_controller.get_current_filter_state()
-                if filter_state["current_active_filter"] == "项目" and filter_state["current_project_filter_name"] == old_project_name:
+                if filter_state["current_active_filter"] == "プロジェクト" and filter_state["current_project_filter_name"] == old_project_name:
                     self.filter_controller.filter_by_project(new_project_name)
 
             except Exception as e:
@@ -176,7 +177,7 @@ class MainController(QObject):
         if project_name == "なし" or not project_name:
             return
 
-        tasks_in_project = self.task_service.get_tasks_by_filter("项目", project_name)
+        tasks_in_project = self.task_service.get_tasks_by_filter("プロジェクト", project_name)
         
         msg = f"プロジェクト '{project_name}' を削除しますか？"
         if tasks_in_project:
@@ -198,7 +199,7 @@ class MainController(QObject):
                 
                 # Check if we need to update the current filter
                 filter_state = self.filter_controller.get_current_filter_state()
-                if filter_state["current_active_filter"] == "项目" and filter_state["current_project_filter_name"] == project_name:
+                if filter_state["current_active_filter"] == "プロジェクト" and filter_state["current_project_filter_name"] == project_name:
                     self.filter_controller.filter_all_tasks()
             except Exception as e:
                 self.error_occurred.emit(f"プロジェクトの削除に失敗しました: {e}")
@@ -211,6 +212,33 @@ class MainController(QObject):
     def debug_check_reminders(self): self.error_occurred.emit("未実装")
     def show_reminder_status_dialog(self): self.error_occurred.emit("未実装")
     def fetch_backlog_tasks(self): self.error_occurred.emit("未実装")
-    def open_daily_report_tool(self): self.error_occurred.emit("未実装")
+    def open_daily_report_tool(self):
+        if self.view is None:
+            self.error_occurred.emit("ビューが利用できません。")
+            print("Error: MainController.view is not set.")
+            return
+
+        selected_task_ids = self.view.get_selected_task_ids()
+        if not selected_task_ids:
+            self.error_occurred.emit("レポートを生成するには、少なくとも1つのタスクを選択してください。")
+            return
+
+        try:
+            selected_tasks = [self.task_service.get_task_by_id(task_id) for task_id in selected_task_ids]
+            # Filter out any tasks that might not have been found
+            selected_tasks = [task for task in selected_tasks if task is not None]
+
+            if not selected_tasks:
+                self.error_occurred.emit("選択されたタスクが見つかりませんでした。")
+                return
+
+            # Launch the report controller and dialog
+            self.report_controller = ReportController(selected_tasks, parent_controller=self)
+            self.report_controller.show_dialog()
+
+        except Exception as e:
+            self.error_occurred.emit(f"日報生成ツールの起動に失敗しました: {e}")
+            print(f"Error opening daily report tool: {e}")
+
     def add_project_dialog(self): 
         self.error_occurred.emit("プロジェクトはタスク編集時に新しい名前を指定することで追加されます。")
