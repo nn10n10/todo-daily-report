@@ -3,12 +3,13 @@ from PyQt5.QtWidgets import (
     QTableWidget, QTextEdit, QPushButton, QLabel, QTableWidgetItem,
     QSplitter, QDialog, QLineEdit, QDateEdit, QCheckBox, QMessageBox, QInputDialog,
     QGroupBox, QScrollArea, QAbstractItemView, QHeaderView, QListWidget, QListWidgetItem,
-    QDoubleSpinBox, QMenu, QAction
+    QDoubleSpinBox, QMenu, QAction, QComboBox
 )
 from PyQt5.QtCore import Qt, QDate, QDateTime # QDateTime for compatibility if needed, QDate for new date handling
 from PyQt5.QtGui import QColor # For styling completed tasks
 
 from app.controllers.main_controller import MainController # Ensure this import is active
+from app.utils.theme_manager import THEME_SYSTEM, THEME_QDARKSTYLE, THEME_QTMATERIAL
 
 class MainWindow(QMainWindow):
     def __init__(self, controller: MainController): # Type hint for controller
@@ -38,6 +39,17 @@ class MainWindow(QMainWindow):
         # --- Left Sidebar (Navigation) ---
         nav_widget = QWidget()
         nav_layout = QVBoxLayout() # Don't set parent widget yet
+
+        # --- Theme Chooser ---
+        theme_group = QGroupBox("テーマ選択")
+        theme_layout = QHBoxLayout()
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems([THEME_SYSTEM, THEME_QDARKSTYLE, THEME_QTMATERIAL])
+        current_theme = self.controller.get_current_theme()
+        self.theme_combo.setCurrentText(current_theme)
+        theme_layout.addWidget(self.theme_combo)
+        theme_group.setLayout(theme_layout)
+        nav_layout.addWidget(theme_group)
 
         nav_layout.addWidget(QLabel('📌 ナビゲーション'))
         self.nav_buttons = {}
@@ -269,6 +281,9 @@ class MainWindow(QMainWindow):
         self.show_settings_action.triggered.connect(self.controller.show_app_settings_dialog)
         self.check_reminder_action.triggered.connect(self.controller.debug_check_reminders)
 
+        # Theme chooser
+        self.theme_combo.currentTextChanged.connect(self.on_theme_changed)
+
         # Nav buttons
         for label, button in self.nav_buttons.items():
             if label == '今日のタスク':
@@ -300,6 +315,10 @@ class MainWindow(QMainWindow):
         self.edit_task_btn.clicked.connect(self.on_edit_task_button_clicked)
         self.status_change_btn.clicked.connect(self.on_status_change_button_clicked)
         self.delete_task_btn.clicked.connect(self.on_delete_task_button_clicked)
+
+    def on_theme_changed(self, theme_name):
+        """Handles theme change from the combobox."""
+        self.controller.change_theme(theme_name)
 
     def get_selected_task_ids(self) -> list[int]:
         """Returns a list of selected task IDs from the table."""

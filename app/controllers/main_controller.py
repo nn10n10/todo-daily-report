@@ -10,6 +10,7 @@ from app.controllers.format_controller import FormatController
 from app.controllers.comment_controller import CommentController
 from app.controllers.reminder_controller import ReminderController
 from app.controllers.report_controller import ReportController
+from app.utils.theme_manager import set_current_theme, apply_theme, get_current_theme
 
 class MainController(QObject):
     task_list_updated = pyqtSignal(list)
@@ -18,20 +19,36 @@ class MainController(QObject):
     filter_label_updated = pyqtSignal(str)
     error_occurred = pyqtSignal(str)
 
-    def __init__(self, view=None):
+    def __init__(self, app, view=None):
         super().__init__()
+        self.app = app
         self.task_service = TaskService()
         self.view = view
         self.filter_controller = FilterController(self)
         self.task_controller = TaskController(self)
         self.format_controller = FormatController()
+        self.backlog_controller = BacklogController(self)
         # Connect filter controller signals to our signals to forward them
         self.filter_controller.task_list_updated.connect(self.task_list_updated)
         self.filter_controller.filter_label_updated.connect(self.filter_label_updated)
         self.filter_controller.error_occurred.connect(self.error_occurred)        # Connect task controller signals to our signals to forward them
         self.task_controller.error_occurred.connect(self.error_occurred)
         self.task_controller.task_detail_updated.connect(self.task_detail_updated)
+        self.backlog_controller.error_occurred.connect(self.error_occurred)
         # self.load_initial_data()
+
+    def change_theme(self, theme_name):
+        """Changes the application theme and saves the setting."""
+        try:
+            set_current_theme(theme_name)
+            apply_theme(self.app)
+            QMessageBox.information(self.view, "テーマ変更", "テーマが変更されました。一部の変更を完全に適用するには、アプリケーションの再起動が必要な場合があります。")
+        except Exception as e:
+            self.error_occurred.emit(f"テーマの変更に失敗しました: {e}")
+
+    def get_current_theme(self):
+        """Gets the current theme name."""
+        return get_current_theme()
 
     def _parse_date(self, date_str_or_qdate):
         return self.format_controller.parse_date(date_str_or_qdate)
@@ -204,14 +221,22 @@ class MainController(QObject):
             except Exception as e:
                 self.error_occurred.emit(f"プロジェクトの削除に失敗しました: {e}")
 
+    def open_backlog_settings(self):
+        """Delegate to backlog controller"""
+        print("Controller: Delegating open_backlog_settings to BacklogController")
+        return self.backlog_controller.open_backlog_settings()
+
+    def fetch_backlog_tasks(self):
+        """Delegate to backlog controller"""
+        print("Controller: Delegating fetch_backlog_tasks to BacklogController")
+        return self.backlog_controller.fetch_backlog_tasks()
+
     # Placeholder for menu actions not yet fully implemented
-    def open_backlog_settings(self): self.error_occurred.emit("未実装")
     def open_reminder_settings(self): self.error_occurred.emit("未実装")
     def show_log_dialog(self): self.error_occurred.emit("未実装")
     def show_app_settings_dialog(self): self.error_occurred.emit("未実装")
     def debug_check_reminders(self): self.error_occurred.emit("未実装")
     def show_reminder_status_dialog(self): self.error_occurred.emit("未実装")
-    def fetch_backlog_tasks(self): self.error_occurred.emit("未実装")
     def open_daily_report_tool(self):
         if self.view is None:
             self.error_occurred.emit("ビューが利用できません。")

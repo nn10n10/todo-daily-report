@@ -2,3 +2,5 @@ PyQt5>=5.15.0
 requests>=2.25.0
 winotify>=0.1.0
 setproctitle>=1.2.0
+qt-material>=2.0
+qdarkstyle>=3.0.0

@@ -84,17 +84,23 @@ class TaskService:
                 # 条件2: 期限日が今日以前で未完了のタスク（遅延含む）
                 # 条件3: 今日完了したタスク
                 
-                # SQLAlchemyのDate型にキャストして比較
+                # CustomDateTimeが日付を'YYYY/MM/DD'形式の文字列として保存するため、
+                # DBのCAST機能に依存せず、文字列として比較します。
+                # この形式の文字列比較は、日付の前後関係を正しく判定できます。
+                today_str = today.strftime('%Y/%m/%d')
+                
                 today_filter = or_(
+                    # 条件1 & 2: 開始日または期限日が今日以前で、かつ未完了
                     and_(
                         or_(
-                            cast(Task.start_date, SQLDate) <= today,
-                            cast(Task.due_date, SQLDate) <= today
+                            Task.start_date <= today_str,
+                            Task.due_date <= today_str
                         ),
                         Task.status != '完了'
                     ),
+                    # 条件3: 今日完了した
                     and_(
-                        cast(Task.actual_end_date, SQLDate) == today,
+                        Task.actual_end_date == today_str,
                         Task.status == '完了'
                     )
                 )
