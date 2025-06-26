@@ -1,5 +1,5 @@
 from PyQt5.QtWidgets import QDialog
-from ui.dialogs.reminder_dialog import ReminderSettingsDialog
+from app.views.dialogs.reminder_dialog import ReminderSettingsDialog
 from app.database.reminder_manager import get_reminder_settings, update_reminder_settings
 
 class ReminderController:

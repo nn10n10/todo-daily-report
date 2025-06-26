@@ -1,8 +1,8 @@
 from PyQt5.QtCore import QObject, pyqtSignal, QDate
 from PyQt5.QtWidgets import QInputDialog, QMessageBox, QDialog
-from app.core.services.task_service import TaskService
+from app.services.task_service import TaskService
 from app.models.task import Task as TaskModel
-from ui.dialogs.task_dialogs import AddTaskDialog, EditTaskDialog
+from app.views.dialogs.task_dialogs import AddTaskDialog, EditTaskDialog
 from datetime import datetime, date
 from app.database.reminder_manager import get_reminder_settings, get_task_reminder_setting
 

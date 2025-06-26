@@ -1,5 +1,5 @@
 from PyQt5.QtCore import QObject, pyqtSignal
-from app.core.services.task_service import TaskService
+from app.services.task_service import TaskService
 from typing import Optional
 
 class FilterController(QObject):

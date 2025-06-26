@@ -1,9 +1,9 @@
 from PyQt5.QtCore import QObject, pyqtSignal
 from PyQt5.QtWidgets import QMessageBox
 from app.services.backlog_service import BacklogService
-from app.core.services.task_service import TaskService
+from app.services.task_service import TaskService
 from app.utils.settings_manager import get_setting, set_setting
-from ui.dialogs.backlog_settings_dialog import BacklogSettingsDialog
+from app.views.dialogs.backlog_settings_dialog import BacklogSettingsDialog
 import traceback
 
 class BacklogController(QObject):

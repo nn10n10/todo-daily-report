@@ -1,6 +1,6 @@
 from PyQt5.QtCore import QObject, pyqtSignal, QDate
 from PyQt5.QtWidgets import QInputDialog, QMessageBox, QDialog
-from app.core.services.task_service import TaskService
+from app.services.task_service import TaskService
 from app.models.task import Task as TaskModel # To use TaskModel.repeat_display_text
 from datetime import datetime, date
 from app.controllers.task_controller import TaskController
