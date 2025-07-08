@@ -16,5 +16,14 @@
         "comment_entry": "　　　　　　　{timestamp} {text}\n",
         "task_separator": "\n",
         "project_separator": "\n"
+    },
+    "デモ用テンプレート": {
+        "project_title": "🚀 プロジェクト: {project_name}\n",
+        "task_title": "  📋 {index}. [{issue_key}] {title}\n",
+        "task_details": "      ⏰ 期間: {start_date} → {due_date}\n      📊 進捗: {progress}\n      ⏱️  実績: {actual_time:.1f}h / {estimated_time:.1f}h\n      💬 備考: {comment}\n",
+        "comment_history_header": "      📝 履歴:\n",
+        "comment_entry": "        • {timestamp}: {text}\n",
+        "task_separator": "\n",
+        "project_separator": "\n==================================================\n\n"
     }
 }

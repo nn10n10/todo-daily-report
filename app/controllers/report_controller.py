@@ -2,6 +2,7 @@ from PyQt5.QtCore import QObject
 from PyQt5.QtWidgets import QApplication
 from app.services.report_service import ReportService
 from app.views.dialogs.report_dialog import ReportDialog
+from app.views.dialogs.template_editor_dialog import TemplateEditorDialog
 from config.report_templates import AVAILABLE_TEMPLATES, load_custom_templates, DEFAULT_TEMPLATE
 
 class ReportController(QObject):
@@ -46,3 +47,14 @@ class ReportController(QObject):
         clipboard = QApplication.clipboard()
         clipboard.setText(self.view.preview_text.toPlainText())
         self.view.show_message("コピー完了", "日報テキストをクリップボードにコピーしました。")
+
+    def edit_templates(self):
+        """テンプレート編集ダイアログを開く"""
+        template_editor = TemplateEditorDialog(self.view)
+        result = template_editor.exec_()
+
+        if result == template_editor.Accepted:
+            # テンプレートが変更された可能性があるので、テンプレートリストを再読み込み
+            self.load_templates()
+            # 現在のテンプレートで報告を再生成
+            self.update_report_preview()

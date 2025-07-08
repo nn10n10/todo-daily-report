@@ -12,8 +12,9 @@ SessionLocal = sessionmaker(
 )
 
 def init_db():
-    from app.models import base
-    base.Base.metadata.create_all(bind=engine)
+    # Import all models to ensure they are registered
+    from app.models import Task, Comment, Base
+    Base.metadata.create_all(bind=engine)
 
 def get_connection():
     """Provides a raw sqlite3 database connection."""

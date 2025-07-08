@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timedelta
 from winotify import Notification, audio
 from PyQt5.QtCore import QThread, pyqtSignal
-from database.database_manager import get_db_connection
+from app.database.db import get_connection
 
 
 def load_custom_reminder_settings(tasks=None):
@@ -20,14 +20,16 @@ def load_custom_reminder_settings(tasks=None):
         dict: A dictionary where keys are task_ids and values are reminder_days.
               Example: {1: 5, 2: 3}
     """
-    conn = get_db_connection()
+    conn = get_connection()
+    # Set row_factory to access columns by name
+    conn.row_factory = lambda cursor, row: {col[0]: row[idx] for idx, col in enumerate(cursor.description)}
     cursor = conn.cursor()
     # Assuming 'tasks' table has 'id' for task_id and 'reminder_days' for reminder days.
     # Fetches only tasks where reminder_enabled is true or not explicitly set (assuming default is true)
     # and reminder_days is not NULL.
     cursor.execute('''
-        SELECT id, reminder_days 
-        FROM tasks 
+        SELECT id, reminder_days
+        FROM tasks
         WHERE (reminder_enabled = 1 OR reminder_enabled IS NULL) AND reminder_days IS NOT NULL
     ''')
     rows = cursor.fetchall()
@@ -85,26 +87,31 @@ class ReminderSettings:
         self.custom_timing = custom_timing or {}  # タスクIDをキーとするdict
         logging.info(f"リマインダー設定初期化: enabled={enabled}, default_timing={default_timing}日")
         
-    def get_reminder_time(self, task_id, due_date):
+    def get_reminder_time(self, task_id, due_date, task=None):
         """タスクのリマインダー通知時間を計算する
-        
+
         Args:
             task_id (int): タスクID
             due_date (datetime): タスクの期限日時
-            
+            task (Task, optional): タスクオブジェクト（reminder_daysを取得するため）
+
         Returns:
             datetime: リマインダー通知を行う日時
         """
         if not due_date:
             logging.debug(f"タスクID {task_id}: 期限日がありません")
             return None
-            
-        # タスク固有の設定があればそれを使う、なければデフォルト値を使う
-        days = self.custom_timing.get(task_id, self.default_timing)
-        
+
+        # タスクのreminder_daysフィールドを優先、次にカスタム設定、最後にデフォルト値
+        days = self.default_timing
+        if task and hasattr(task, 'reminder_days') and task.reminder_days is not None:
+            days = task.reminder_days
+        elif task_id in self.custom_timing:
+            days = self.custom_timing[task_id]
+
         # 期限の days 日前の日付を計算
         reminder_date = due_date - timedelta(days=days)
-        
+
         # 日付のみを取り出し、その日の朝9時に設定（通知時刻を固定）
         result = datetime.combine(reminder_date.date(), datetime.strptime('09:00', '%H:%M').time())
         logging.debug(f"タスクID {task_id}: 期限日={due_date.date()}, リマインド日={result.date()} ({days}日前)")
@@ -186,7 +193,11 @@ class ReminderThread(QThread):
                 # 完了済みタスクはスキップ
                 if task.completed:
                     continue
-                    
+
+                # リマインドが無効なタスクはスキップ
+                if hasattr(task, 'reminder_enabled') and not task.reminder_enabled:
+                    continue
+
                 # 期限日がないタスクはスキップ
                 if not task.due_date:
                     continue
@@ -202,7 +213,7 @@ class ReminderThread(QThread):
                             due_date = datetime.strptime(due_date, '%Y-%m-%d')
                             logging.debug(f"文字列日付を変換しました: {due_date} (フォーマット: %Y-%m-%d)")
                         except ValueError:
-                            logging.warning(f"タスク '{task.title}' (ID: {task.db_id}) の日付 '{due_date}' を解析できません")
+                            logging.warning(f"タスク '{task.title}' (ID: {task.id}) の日付 '{due_date}' を解析できません")
                             continue  # 変換できない場合はスキップ
                 
                 # 日付型の場合は時刻情報を追加（その日の24時として扱う）
@@ -210,36 +221,36 @@ class ReminderThread(QThread):
                     due_date = datetime.combine(due_date.date(), datetime.max.time())
                 
                 # リマインド時間の計算
-                reminder_time = self.settings.get_reminder_time(task.db_id, due_date)
+                reminder_time = self.settings.get_reminder_time(task.id, due_date, task)
                 if not reminder_time:
-                    logging.debug(f"タスク '{task.title}' (ID: {task.db_id}) のリマインド時間を計算できません")
+                    logging.debug(f"タスク '{task.title}' (ID: {task.id}) のリマインド時間を計算できません")
                     continue
-                
+
                 eligible_tasks += 1
-                logging.debug(f"タスク '{task.title}' (ID: {task.db_id}) のリマインド日: {reminder_time.date()}, 現在日: {now.date()}")
-                
+                logging.debug(f"タスク '{task.title}' (ID: {task.id}) のリマインド日: {reminder_time.date()}, 現在日: {now.date()}")
+
                 # 日付が一致する場合にリマインド（同じ日であればいつでも通知）
                 if now.date() == reminder_time.date():
                     days_to_due = (due_date.date() - now.date()).days
-                    task_timing = self.settings.custom_timing.get(task.db_id, self.settings.default_timing)
-                    logging.info(f"リマインド条件が一致しました！タスク '{task.title}' (ID: {task.db_id})")
+                    task_timing = self.settings.custom_timing.get(task.id, self.settings.default_timing)
+                    logging.info(f"リマインド条件が一致しました！タスク '{task.title}' (ID: {task.id})")
                     logging.info(f"  期限日: {due_date.date()}, あと{days_to_due}日, リマインド設定: {task_timing}日前")
                     self.send_notification(task)
-                    self.reminder_triggered.emit(task.db_id)
+                    self.reminder_triggered.emit(task.id)
                 else:
                     # リマインドされなかった理由をデバッグログに残す
                     days_diff = (reminder_time.date() - now.date()).days
                     if days_diff > 0:
-                        logging.debug(f"タスク '{task.title}' (ID: {task.db_id}) は今日よりも {days_diff}日 後にリマインド予定です")
+                        logging.debug(f"タスク '{task.title}' (ID: {task.id}) は今日よりも {days_diff}日 後にリマインド予定です")
                     else:
-                        logging.debug(f"タスク '{task.title}' (ID: {task.db_id}) は今日よりも {-days_diff}日 前にリマインド予定でした")
-                        
+                        logging.debug(f"タスク '{task.title}' (ID: {task.id}) は今日よりも {-days_diff}日 前にリマインド予定でした")
+
                         # アプリ起動時の最初のチェックでのみ、過去のリマインドを一度だけ通知する
                         if -days_diff > 0 and -days_diff < 7 and not self._overdue_notified:
                             # リマインド日が7日以内の未通知タスクのみ通知
-                            logging.info(f"過去のリマインドを検出: タスク '{task.title}' (ID: {task.db_id}), {-days_diff}日前")
+                            logging.info(f"過去のリマインドを検出: タスク '{task.title}' (ID: {task.id}), {-days_diff}日前")
                             self.send_notification(task)
-                            self.reminder_triggered.emit(task.db_id)
+                            self.reminder_triggered.emit(task.id)
             
             logging.info(f"リマインダーチェック完了: {checked_tasks}件チェック, {eligible_tasks}件が対象")
             
@@ -249,62 +260,187 @@ class ReminderThread(QThread):
                 logging.info("初回起動時の過去リマインドチェックを完了しました")
 
     def send_notification(self, task):
-        """Windows通知を送信する"""
+        """Windows通知を送信する（複数の方法を試行）"""
+        notification_sent = False
+
+        # 期限日の表示形式を整える
+        if hasattr(task.due_date, 'strftime'):
+            due_date_str = task.due_date.strftime('%Y/%m/%d')
+        else:
+            due_date_str = str(task.due_date)
+
+        # 現在日付から期限日までの日数を計算
+        days_left = (task.due_date.date() - datetime.now().date()).days if hasattr(task.due_date, 'date') else "不明"
+        days_str = f"あと{days_left}日" if isinstance(days_left, int) else days_left
+
+        title = f"📋 タスクリマインダー"
+        message = f"{task.title}\n期限: {due_date_str} ({days_str})"
+
+        # 方法1: winotifyを使用（推奨）
         try:
-            # アイコンパスの確認と修正
-            icon_path = self.app_icon_path if os.path.exists(self.app_icon_path) else None
-            logging.debug(f"通知アイコンパス: {icon_path}")
-            
-            # 期限日の表示形式を整える
-            if hasattr(task.due_date, 'strftime'):
-                due_date_str = task.due_date.strftime('%Y/%m/%d')
-            else:
-                due_date_str = str(task.due_date)
-            
-            # 現在日付から期限日までの日数を計算
-            days_left = (task.due_date.date() - datetime.now().date()).days if hasattr(task.due_date, 'date') else "不明"
-            days_str = f"あと{days_left}日" if isinstance(days_left, int) else days_left
-            
+            logging.info(f"方法1: winotifyで通知を送信中...")
+
             toast = Notification(
-                app_id="タスク管理ツール",
-                title=f"タスクリマインダー: {task.title}",
-                msg=f"期限: {due_date_str} ({days_str})",
-                icon=icon_path
+                app_id="TaskManager.Reminder",  # より適切なapp_id
+                title=title,
+                msg=message,
+                duration="long"  # 長時間表示
             )
-            
+
             # 通知音を設定
-            toast.set_audio(audio.Reminder, loop=False)
-            
+            try:
+                toast.set_audio(audio.Default, loop=False)
+            except:
+                # 音声設定に失敗しても通知は続行
+                pass
+
             # 通知を表示
-            logging.debug(f"Windows通知を表示します: {task.title} (期限: {due_date_str})")
             toast.show()
-            
-            # ログに記録
-            logging.info(f"タスクID {task.db_id} '{task.title}' のリマインダー通知を送信しました")
-            print(f"Windows通知を送信しました: {task.title} (期限: {due_date_str})")
-            
-            # フォールバック通知のセットアップ
-            try:
-                from PyQt5.QtWidgets import QApplication
-                if QApplication.instance():
-                    logging.debug("バックアップ通知の準備完了")
-            except Exception as fallback_error:
-                logging.debug(f"フォールバック通知の準備に失敗: {str(fallback_error)}")
-                
+            notification_sent = True
+            logging.info(f"✅ winotifyで通知送信成功: {task.title}")
+            print(f"✅ Windows通知を送信しました: {task.title} (期限: {due_date_str})")
+
         except Exception as e:
-            logging.error(f"通知の送信に失敗しました: {str(e)}")
-            import traceback
-            logging.error(f"スタックトレース: {traceback.format_exc()}")
-            
-            # 追加の診断情報
+            logging.warning(f"⚠️ winotifyでの通知送信に失敗: {str(e)}")
+            print(f"⚠️ winotify通知失敗: {str(e)}")
+
+        # 方法2: plyer（クロスプラットフォーム通知ライブラリ）を試行
+        if not notification_sent:
             try:
-                if 'icon_path' in locals():
-                    logging.error(f"アイコンパスは存在しますか？: {os.path.exists(icon_path) if icon_path else 'アイコンなし'}")
-                if 'toast' in locals():
-                    logging.error(f"通知情報: app_id={toast.app_id}")
-                print(f"通知に失敗しました。コンソールに表示: {task.title}")
-            except Exception as inner_e:
-                logging.error(f"診断中にさらにエラーが発生: {str(inner_e)}")
+                logging.info(f"方法2: plyerで通知を送信中...")
+                import plyer
+
+                plyer.notification.notify(
+                    title=title,
+                    message=message,
+                    app_name="TaskManager",
+                    timeout=10
+                )
+                notification_sent = True
+                logging.info(f"✅ plyerで通知送信成功: {task.title}")
+                print(f"✅ plyer通知を送信しました: {task.title}")
+
+            except ImportError:
+                logging.info("plyerライブラリがインストールされていません")
+            except Exception as e:
+                logging.warning(f"⚠️ plyerでの通知送信に失敗: {str(e)}")
+
+        # 方法3: Windows PowerShellを使用した通知
+        if not notification_sent:
+            try:
+                logging.info(f"方法3: PowerShellで通知を送信中...")
+                import subprocess
+
+                # PowerShellスクリプトで通知を表示
+                ps_script = f'''
+                Add-Type -AssemblyName System.Windows.Forms
+                $notification = New-Object System.Windows.Forms.NotifyIcon
+                $notification.Icon = [System.Drawing.SystemIcons]::Information
+                $notification.BalloonTipTitle = "{title}"
+                $notification.BalloonTipText = "{message}"
+                $notification.Visible = $true
+                $notification.ShowBalloonTip(5000)
+                Start-Sleep -Seconds 6
+                $notification.Dispose()
+                '''
+
+                subprocess.run([
+                    "powershell", "-Command", ps_script
+                ], capture_output=True, text=True, timeout=10)
+
+                notification_sent = True
+                logging.info(f"✅ PowerShellで通知送信成功: {task.title}")
+                print(f"✅ PowerShell通知を送信しました: {task.title}")
+
+            except Exception as e:
+                logging.warning(f"⚠️ PowerShellでの通知送信に失敗: {str(e)}")
+
+        # 方法4: システムトレイ通知（PyQt5使用）
+        if not notification_sent:
+            try:
+                logging.info(f"方法4: PyQt5システムトレイで通知を送信中...")
+                from PyQt5.QtWidgets import QApplication, QSystemTrayIcon, QMessageBox
+                from PyQt5.QtGui import QIcon
+                from PyQt5.QtCore import QTimer
+
+                app = QApplication.instance()
+                if app and QSystemTrayIcon.isSystemTrayAvailable():
+                    tray = QSystemTrayIcon()
+                    tray.setIcon(QIcon())  # デフォルトアイコン
+                    tray.show()
+
+                    tray.showMessage(
+                        title,
+                        message,
+                        QSystemTrayIcon.Information,
+                        5000  # 5秒間表示
+                    )
+
+                    # 5秒後にトレイアイコンを削除
+                    QTimer.singleShot(6000, tray.hide)
+
+                    notification_sent = True
+                    logging.info(f"✅ PyQt5システムトレイで通知送信成功: {task.title}")
+                    print(f"✅ システムトレイ通知を送信しました: {task.title}")
+
+            except Exception as e:
+                logging.warning(f"⚠️ PyQt5システムトレイでの通知送信に失敗: {str(e)}")
+
+        # 方法5: フォールバック - コンソール通知とメッセージボックス
+        if not notification_sent:
+            try:
+                logging.info(f"方法5: フォールバック通知を送信中...")
+
+                # コンソールに目立つ通知を表示
+                print("\n" + "="*60)
+                print("🔔 タスクリマインダー通知")
+                print("="*60)
+                print(f"📋 タスク: {task.title}")
+                print(f"📅 期限: {due_date_str} ({days_str})")
+                print(f"⏰ 通知時刻: {datetime.now().strftime('%Y/%m/%d %H:%M:%S')}")
+                print("="*60)
+                print("💡 Windows通知が表示されない場合は、通知設定を確認してください")
+                print("="*60 + "\n")
+
+                # 可能であればメッセージボックスも表示
+                try:
+                    from PyQt5.QtWidgets import QApplication, QMessageBox
+                    app = QApplication.instance()
+                    if app:
+                        msg_box = QMessageBox()
+                        msg_box.setIcon(QMessageBox.Information)
+                        msg_box.setWindowTitle("📋 タスクリマインダー")
+                        msg_box.setText(f"タスク: {task.title}")
+                        msg_box.setInformativeText(f"期限: {due_date_str} ({days_str})")
+                        msg_box.setStandardButtons(QMessageBox.Ok)
+
+                        # 非ブロッキングで表示
+                        msg_box.show()
+
+                        # 10秒後に自動的に閉じる
+                        QTimer.singleShot(10000, msg_box.close)
+
+                        print("✅ メッセージボックス通知を表示しました")
+                except:
+                    pass
+
+                notification_sent = True
+                logging.info(f"✅ フォールバック通知送信成功: {task.title}")
+                print(f"✅ フォールバック通知を送信しました: {task.title}")
+
+            except Exception as e:
+                logging.warning(f"⚠️ フォールバック通知での送信に失敗: {str(e)}")
+
+        # すべての方法が失敗した場合
+        if not notification_sent:
+            logging.error(f"❌ すべての通知方法が失敗しました: {task.title}")
+            print(f"❌ 通知送信に失敗しました: {task.title} (期限: {due_date_str})")
+            print(f"💡 Windowsの通知設定を確認してください")
+
+        # ログに記録
+        logging.info(f"タスクID {task.id} '{task.title}' のリマインダー処理完了")
+
+        return notification_sent
 
 
 class ReminderService:
@@ -401,8 +537,8 @@ if __name__ == '__main__':
     
     # シンプルなテスト用のタスククラス
     class TestTask:
-        def __init__(self, db_id, title, due_date, completed=False):
-            self.db_id = db_id
+        def __init__(self, task_id, title, due_date, completed=False):
+            self.id = task_id
             self.title = title
             self.due_date = due_date
             self.completed = completed

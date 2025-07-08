@@ -46,7 +46,7 @@ class ReportDialog(QDialog):
         self.controller = controller
         self.copy_button.clicked.connect(self.controller.copy_to_clipboard)
         self.template_combo.currentTextChanged.connect(self.controller.change_template)
-        # self.edit_template_btn.clicked.connect(self.controller.edit_templates) # This can be added later
+        self.edit_template_btn.clicked.connect(self.controller.edit_templates)
 
     def set_template_list(self, templates):
         self.template_combo.blockSignals(True)

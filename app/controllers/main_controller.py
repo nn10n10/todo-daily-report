@@ -11,6 +11,8 @@ from app.controllers.comment_controller import CommentController
 from app.controllers.reminder_controller import ReminderController
 from app.controllers.report_controller import ReportController
 from app.utils.theme_manager import set_current_theme, apply_theme, get_current_theme
+from app.services.reminder_service import ReminderService, ReminderSettings, load_custom_reminder_settings
+from app.database.reminder_manager import get_reminder_settings
 
 class MainController(QObject):
     task_list_updated = pyqtSignal(list)
@@ -28,6 +30,9 @@ class MainController(QObject):
         self.task_controller = TaskController(self)
         self.format_controller = FormatController()
         self.backlog_controller = BacklogController(self)
+        self.reminder_controller = ReminderController(self)
+        self.reminder_service = None  # Will be initialized in load_initial_data
+
         # Connect filter controller signals to our signals to forward them
         self.filter_controller.task_list_updated.connect(self.task_list_updated)
         self.filter_controller.filter_label_updated.connect(self.filter_label_updated)
@@ -70,10 +75,61 @@ class MainController(QObject):
 
             projects = self.task_service.get_all_project_names()
             self.project_list_updated.emit(projects)
-            
+
+            # Initialize and start reminder service
+            self._initialize_reminder_service()
+
         except Exception as e:
             self.error_occurred.emit(f"初期データの読み込みに失敗しました: {e}")
             print(f"Error loading initial data: {e}")
+
+    def _initialize_reminder_service(self):
+        """Initialize and start the reminder service"""
+        try:
+            print("Controller: Initializing reminder service...")
+
+            # Get all tasks for reminder service
+            all_tasks = self.task_service.get_tasks_by_filter("すべてのタスク")
+
+            # Get reminder settings from database
+            global_settings = get_reminder_settings()
+
+            # Load custom reminder settings for individual tasks
+            custom_settings = load_custom_reminder_settings()
+
+            # Create reminder settings object
+            reminder_settings = ReminderSettings(
+                enabled=global_settings.get('enabled', True),
+                default_timing=global_settings.get('default_timing', 1),
+                custom_timing=custom_settings
+            )
+
+            # Initialize reminder service
+            self.reminder_service = ReminderService(all_tasks)
+            self.reminder_service.update_settings(reminder_settings)
+
+            # Connect reminder signal to handle notifications
+            self.reminder_service.connect_reminder_signal(self._on_reminder_triggered)
+
+            # Start the reminder service
+            if reminder_settings.enabled:
+                self.reminder_service.start()
+                print("Controller: Reminder service started successfully")
+            else:
+                print("Controller: Reminder service is disabled in settings")
+
+        except Exception as e:
+            print(f"Error initializing reminder service: {e}")
+            self.error_occurred.emit(f"リマインダーサービスの初期化に失敗しました: {e}")
+
+    def _on_reminder_triggered(self, task_id):
+        """Handle reminder notifications"""
+        try:
+            print(f"Controller: Reminder triggered for task ID {task_id}")
+            # You can add additional UI updates here if needed
+            # For example, highlighting the task in the task list
+        except Exception as e:
+            print(f"Error handling reminder notification: {e}")
 
     # Delegate to filter controller
     def _apply_filters_and_update_view(self):
@@ -231,12 +287,22 @@ class MainController(QObject):
         print("Controller: Delegating fetch_backlog_tasks to BacklogController")
         return self.backlog_controller.fetch_backlog_tasks()
 
-    # Placeholder for menu actions not yet fully implemented
-    def open_reminder_settings(self): self.error_occurred.emit("未実装")
+    # Reminder-related menu actions
+    def open_reminder_settings(self):
+        """Open reminder settings dialog"""
+        self.reminder_controller.show_settings_dialog()
+
+    def show_reminder_status_dialog(self):
+        """Show reminder status dialog"""
+        self.reminder_controller.show_reminder_status()
+
+    def debug_check_reminders(self):
+        """Debug function to manually check reminders"""
+        self.reminder_controller.debug_check_reminders()
+
+    # Placeholder for other menu actions not yet fully implemented
     def show_log_dialog(self): self.error_occurred.emit("未実装")
     def show_app_settings_dialog(self): self.error_occurred.emit("未実装")
-    def debug_check_reminders(self): self.error_occurred.emit("未実装")
-    def show_reminder_status_dialog(self): self.error_occurred.emit("未実装")
     def open_daily_report_tool(self):
         if self.view is None:
             self.error_occurred.emit("ビューが利用できません。")

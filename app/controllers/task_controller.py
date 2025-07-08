@@ -42,6 +42,7 @@ class TaskController(QObject):
                     completed=task_data.get('completed', False),
                     repeat=task_data.get('repeat'),
                     start_date=start_date_obj,
+                    actual_start_date = start_date_obj,  # Set actual_start_date to start_date if provided
                     estimated_time=float(task_data.get('estimated_time')) if task_data.get('estimated_time') else None,
                     reminder_enabled=task_data.get('reminder_enabled', False),
                     reminder_days=int(task_data.get('reminder_days')) if task_data.get('reminder_days') else None
