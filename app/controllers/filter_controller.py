@@ -78,7 +78,7 @@ class FilterController(QObject):
         self.current_project_filter_name = None
         self._apply_filters_and_update_view()
     
-    def filter_by_project(self, project_name_from_view: str):
+    def filter_by_project(self, project_name_from_view: Optional[str]):
         """
         Filter tasks by project name.
         
@@ -86,15 +86,17 @@ class FilterController(QObject):
             project_name_from_view: Project name which might have "📂 " prefix or be "🗃️ すべてのタスク"
         """
         print(f"FilterController: filter_by_project called for '{project_name_from_view}'")
-        if project_name_from_view == "🗃️ すべてのタスク":
+        if project_name_from_view is None or project_name_from_view == "なし":
+            self.current_active_filter = "プロジェクト"
+            self.current_project_filter_name = "なし"
+            self._apply_filters_and_update_view()
+        elif project_name_from_view == "🗃️ すべてのタスク":
             self.filter_all_tasks()
         else:
-            # Assuming project_name_from_view is "📂 Project Name" or just "Project Name" or "なし"
+            # Assuming project_name_from_view is "📂 Project Name" or just "Project Name"
             cleaned_project_name = project_name_from_view.replace('📂 ', '').strip()
             self.current_active_filter = "プロジェクト"
-            self.current_project_filter_name = cleaned_project_name if cleaned_project_name != "なし" else None  # Store None for "なし"
-            if cleaned_project_name == "なし":  # For label consistency
-                self.current_project_filter_name = "なし"  # Keep "なし" for label
+            self.current_project_filter_name = cleaned_project_name
             self._apply_filters_and_update_view()
     
     def get_current_filter_state(self):
