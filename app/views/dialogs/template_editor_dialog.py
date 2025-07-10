@@ -206,17 +206,18 @@ class TemplatePreviewDialog(QDialog):
 
     def generate_preview(self):
         """プレビューコンテンツを生成"""
-        # サンプルデータ
+        # サンプルデータ（数値型も含む）
         sample_data = {
             'project_name': 'サンプルプロジェクト',
-            'index': '1',
+            'index': 1,
             'issue_key': 'PROJ-123',
             'title': 'サンプルタスク',
             'progress': '進行中',
             'start_date': '2025/07/01',
             'due_date': '2025/07/10',
             'actual_period': '2025/07/01 ～ 2025/07/08',
-            'actual_time': '8.5',
+            'actual_time': 8.5,  # 数値型に変更
+            'estimated_time': 10.0,  # 追加
             'comment': 'サンプルコメント',
             'timestamp': '2025/07/07 14:30',
             'text': 'プログレス更新'
@@ -232,9 +233,14 @@ class TemplatePreviewDialog(QDialog):
                     preview_lines.append(f"=== {section_key} ===")
                     preview_lines.append(formatted_content)
                     preview_lines.append("")
-                except KeyError as e:
+                except (KeyError, ValueError) as e:
                     preview_lines.append(f"=== {section_key} (エラー) ===")
-                    preview_lines.append(f"未定義の変数: {e}")
+                    if isinstance(e, KeyError):
+                        preview_lines.append(f"未定義の変数: {e}")
+                    else:
+                        preview_lines.append(f"フォーマットエラー: {e}")
+                        # エラーの詳細情報を追加
+                        preview_lines.append(f"テンプレート内容: {content[:100]}...")
                     preview_lines.append("")
 
         return "\n".join(preview_lines)
