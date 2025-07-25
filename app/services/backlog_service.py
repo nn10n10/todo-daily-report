@@ -1,9 +1,6 @@
 import requests
-import os
-import sys
-import importlib
 from typing import List, Dict
-from config import settings
+from app.utils.settings_manager import get_setting
 
 class BacklogService:
     """Backlog APIを扱うサービスクラス"""
@@ -11,24 +8,15 @@ class BacklogService:
     @staticmethod
     def get_project_list():
         """設定から有効なアカウントのリストを取得"""
-        # settings.pyの読み込み
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        settings_path = os.path.join(current_dir, '../config/settings.py')
-        
-        if not os.path.exists(settings_path):
-            raise ValueError("設定ファイル settings.py が見つかりません")
-            
-        # settings.pyをモジュールとして動的に読み込む
-        spec = importlib.util.spec_from_file_location("settings", settings_path)
-        settings = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(settings)
-        
+        # settings.jsonから設定を読み込む
+        credentials = get_setting('backlog_credentials', [])
+
         # 有効なアカウントのみをフィルタリング
         active_projects = []
-        for project in settings.BACKLOG_CREDENTIALS:
+        for project in credentials:
             if not project.get('disabled', False):
                 active_projects.append(project)
-                
+
         return active_projects
     
     def __init__(self, project_name=None):
@@ -63,61 +51,27 @@ class BacklogService:
         # 接続を検証
         self.validate_connection()
 
-    def _load_settings(self):
-        """settings.pyから設定を読み込む"""
-        try:
-            # 既存のモジュールをリロード
-            if 'settings' in sys.modules:
-                importlib.reload(sys.modules['settings'])
-            else:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            
-            # まず新しい形式を確認
-            if hasattr(sys.modules['settings'], 'BACKLOG_CREDENTIALS') and \
-               isinstance(sys.modules['settings'].BACKLOG_CREDENTIALS, list) and \
-               len(sys.modules['settings'].BACKLOG_CREDENTIALS) > 0:
-                
-                first_cred = sys.modules['settings'].BACKLOG_CREDENTIALS[0]
-                self.base_url = first_cred.get('base_url')
-                self.api_key = first_cred.get('api_key')
-            
-        except (ImportError, AttributeError) as e:
-            raise ValueError(f"settings.pyをロードできませんでした: {str(e)}")
-
     @staticmethod
     def get_all_instances():
         """全ての設定されたバックログインスタンスを取得"""
         instances = []
-        
+
         try:
-            # モジュールをリロード
-            if 'settings' in sys.modules:
-                importlib.reload(sys.modules['settings'])
-            else:
-                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            
-            # 新しい形式の設定を確認
-            if hasattr(settings, 'BACKLOG_CREDENTIALS') and \
-               isinstance(settings.BACKLOG_CREDENTIALS, list):
-                
-                for cred in settings.BACKLOG_CREDENTIALS:
-                    if 'base_url' in cred and 'api_key' in cred:
-                        try:
-                            instance = BacklogService(cred['base_url'], cred['api_key'])
-                            instances.append(instance)
-                        except Exception:
-                            # 個別のインスタンス初期化失敗は無視
-                            pass
-                  
-                try:
-                    instance = BacklogService(settings.BACKLOG_BASE_URL, settings.BACKLOG_API_KEY)
-                    instances.append(instance)
-                except Exception:
-                    pass
-        
-        except ImportError:
+            # settings.jsonから設定を読み込む
+            credentials = get_setting('backlog_credentials', [])
+
+            for cred in credentials:
+                if not cred.get('disabled', False) and 'base_url' in cred and 'api_key' in cred:
+                    try:
+                        instance = BacklogService(cred['name'])
+                        instances.append(instance)
+                    except Exception:
+                        # 個別のインスタンス初期化失敗は無視
+                        pass
+
+        except Exception:
             pass
-        
+
         return instances
 
     def validate_connection(self):
@@ -237,8 +191,8 @@ class BacklogService:
                 'status': status,
                 'project': project_name,
                 'issue_key': issue_key,
-                'project_id': self.project.get('id', ''),
-                'url': source_url
+                'backlog_project_id': self.project.get('id', ''),
+                'source_url': source_url
             })
             
         return processed_tasks

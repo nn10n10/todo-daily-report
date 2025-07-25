@@ -36,10 +36,18 @@ class FormatController:
             return None
         repeat_text = task_orm_object.repeat_display_text()
         
+        # Handle due_date formatting safely
+        due_date_str = None
+        if task_orm_object.due_date:
+            if hasattr(task_orm_object.due_date, 'strftime'):
+                due_date_str = task_orm_object.due_date.strftime('%Y/%m/%d')
+            else:
+                due_date_str = str(task_orm_object.due_date)
+
         return {
             'id': task_orm_object.id,
             'title': task_orm_object.title,
-            'due_date': task_orm_object.due_date.strftime('%Y/%m/%d') if task_orm_object.due_date else None,
+            'due_date': due_date_str,
             'status': task_orm_object.status,
             'completed': task_orm_object.status == '完了',
             'repeat': repeat_text,
@@ -61,8 +69,22 @@ class FormatController:
                 })
         
         planned_period_text = ""
-        start_date_str = task_orm.start_date.strftime('%Y/%m/%d') if task_orm.start_date else None
-        due_date_str = task_orm.due_date.strftime('%Y/%m/%d') if task_orm.due_date else None
+
+        # Handle start_date formatting safely
+        start_date_str = None
+        if task_orm.start_date:
+            if hasattr(task_orm.start_date, 'strftime'):
+                start_date_str = task_orm.start_date.strftime('%Y/%m/%d')
+            else:
+                start_date_str = str(task_orm.start_date)
+
+        # Handle due_date formatting safely
+        due_date_str = None
+        if task_orm.due_date:
+            if hasattr(task_orm.due_date, 'strftime'):
+                due_date_str = task_orm.due_date.strftime('%Y/%m/%d')
+            else:
+                due_date_str = str(task_orm.due_date)
 
         if start_date_str and due_date_str:
             planned_period_text = f"予定期間: {start_date_str} - {due_date_str}"

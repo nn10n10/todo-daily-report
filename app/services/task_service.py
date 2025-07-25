@@ -272,7 +272,7 @@ class TaskService:
             comment = db.query(Comment).filter(Comment.id == comment_id).first()
             if not comment:
                 return False
-            
+
             db.delete(comment)
             db.commit()
             return True
@@ -281,8 +281,26 @@ class TaskService:
             print(f"Error deleting comment {comment_id}: {e}")
             return False
         finally:
-            db.close() 
-               
+            db.close()
+
+    @staticmethod
+    def find_task_by_backlog_key(issue_key: str):
+        """Backlogのissue_keyでタスクを検索する"""
+        if not issue_key:
+            return None
+
+        db = SessionLocal()
+        try:
+            task = db.query(Task).filter(Task.issue_key == issue_key).first()
+            return task
+        finally:
+            db.close()
+
+    @staticmethod
+    def add_task(**kwargs):
+        """create_taskのエイリアス（Backlog連携用）"""
+        return TaskService.create_task(**kwargs)
+
     @staticmethod
     def _parse_date_string(date_string):
         """Helper method to parse date strings in various formats to datetime objects."""
