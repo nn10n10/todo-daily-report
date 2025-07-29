@@ -32,18 +32,25 @@ class TaskController(QObject):
                 # Parse dates and times from dialog data
                 due_date_obj = self.main_controller._parse_date(task_data.get('due_date'))
                 start_date_obj = self.main_controller._parse_date(task_data.get('start_date'))
-                
+
+                # Handle completed status - set actual_end_date to today if status is '完了'
+                status = task_data.get('status', '未着手')
+                completed = status == '完了'
+                actual_end_date = datetime.now() if completed else None
+
                 new_task = self.task_service.create_task(
                     title=task_data['title'],
                     description=task_data.get('description'),
                     due_date=due_date_obj,
-                    status=task_data.get('status', '未着手'),
+                    status=status,
                     project=task_data.get('project') if task_data.get('project') and task_data.get('project') != 'なし' else None,
-                    completed=task_data.get('completed', False),
+                    completed=completed,
                     repeat=task_data.get('repeat'),
                     start_date=start_date_obj,
                     actual_start_date = start_date_obj,  # Set actual_start_date to start_date if provided
+                    actual_end_date=actual_end_date,  # Set actual_end_date to today if completed
                     estimated_time=float(task_data.get('estimated_time')) if task_data.get('estimated_time') else None,
+                    actual_time=float(task_data.get('actual_time')) if task_data.get('actual_time') else None,
                     reminder_enabled=task_data.get('reminder_enabled', False),
                     reminder_days=int(task_data.get('reminder_days')) if task_data.get('reminder_days') else None
                 )

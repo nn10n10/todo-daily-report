@@ -178,6 +178,7 @@ class AddTaskDialog(QDialog):
             'description': self.description_edit.toPlainText(),
             'project': project,
             'estimated_time': self.estimated_time_spin.value(), # 予定時間を取得
+            'actual_time': self.actual_time_spin.value(), # 実績時間を取得
             'reminder_enabled': reminder_enabled,
             'reminder_days': reminder_days
         }
