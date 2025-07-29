@@ -162,6 +162,11 @@ class VisualTemplateBuilder(QWidget):
 
     def get_template_data(self):
         """現在のテンプレートデータを取得"""
+        # エディターから最新の内容を読み取って template_data を更新
+        for section_key, editor in self.section_editors.items():
+            current_content = editor.toPlainText()
+            self.template_data[section_key] = current_content
+
         return self.template_data.copy()
 
     def show_preview(self):
@@ -255,8 +260,8 @@ class TemplateEditorDialog(QDialog):
 
         # 現在のファイルの場所からパスを取得
         self.current_dir = os.path.dirname(os.path.abspath(__file__))
-        # ルートディレクトリを取得して正しいパスを構築
-        root_dir = os.path.abspath(os.path.join(self.current_dir, "..", "..", ""))
+        # ルートディレクトリを取得して正しいパスを構築（app/views/dialogs から3階層上がプロジェクトルート）
+        root_dir = os.path.abspath(os.path.join(self.current_dir, "..", "..", ".."))
         self.templates_path = os.path.join(root_dir, "config", "custom_templates.json")
         print(f"テンプレートエディターのパス: {self.templates_path}")
 
@@ -279,6 +284,11 @@ class TemplateEditorDialog(QDialog):
         # 編集中のテンプレート
         self.current_template = None
         self.current_section = None
+
+        # 親コントローラーへの参照（ReportControllerの場合）
+        self.parent_controller = None
+        if hasattr(parent, 'controller'):
+            self.parent_controller = parent.controller
 
         # カスタムテンプレートのロード
         self.templates = self.load_templates()
@@ -638,20 +648,14 @@ class TemplateEditorDialog(QDialog):
 
     def load_templates(self):
         """テンプレートをJSONファイルから読み込む"""
-        from config.report_templates import AVAILABLE_TEMPLATES
-        
-        # デフォルトテンプレートをコピー
+        from config.report_templates import load_custom_templates, AVAILABLE_TEMPLATES
+
+        # グローバルテンプレートを再読み込み
+        load_custom_templates()
+
+        # 更新されたグローバルテンプレートをコピー
         templates = AVAILABLE_TEMPLATES.copy()
-        
-        # カスタムテンプレートをロード（存在する場合）
-        try:
-            if os.path.exists(self.templates_path):
-                with open(self.templates_path, 'r', encoding='utf-8') as f:
-                    custom_templates = json.load(f)
-                    templates.update(custom_templates)
-        except Exception as e:
-            print(f"テンプレート読み込みエラー: {e}")
-        
+
         return templates
     
     def save_templates(self):
@@ -679,11 +683,15 @@ class TemplateEditorDialog(QDialog):
             # 設定ファイルを再読み込みして保存したことを確認
             import importlib
             from config import report_templates
-            if 'config.report_templates' in sys.modules:
-                del sys.modules['config.report_templates']
+            # モジュールを再読み込み（sys.modulesから削除する必要はない）
             importlib.reload(report_templates)
             report_templates.load_custom_templates()
-            
+
+            # 親コントローラー（ReportController）に即座に更新を通知
+            if self.parent_controller and hasattr(self.parent_controller, 'force_refresh_templates'):
+                print("親コントローラーに即座に更新を通知中...")
+                self.parent_controller.force_refresh_templates()
+
         except Exception as e:
             QMessageBox.critical(self, "保存エラー", f"テンプレートの保存に失敗しました。\n\nエラー詳細: {str(e)}")
             import traceback
@@ -871,6 +879,11 @@ class TemplateEditorDialog(QDialog):
                 break
 
         QMessageBox.information(self, "保存完了", "テンプレートを保存しました。")
+
+        # 保存完了後、親コントローラーに即座に更新を通知
+        if self.parent_controller and hasattr(self.parent_controller, 'force_refresh_templates'):
+            print("テンプレート保存完了後、親コントローラーに即座に更新を通知中...")
+            self.parent_controller.force_refresh_templates()
     
     def delete_current_template(self):
         """現在のテンプレートを削除"""
@@ -905,3 +918,8 @@ class TemplateEditorDialog(QDialog):
             self.current_template = None
             
             QMessageBox.information(self, "削除完了", "テンプレートを削除しました。")
+
+            # 削除完了後、親コントローラーに即座に更新を通知
+            if self.parent_controller and hasattr(self.parent_controller, 'force_refresh_templates'):
+                print("テンプレート削除完了後、親コントローラーに即座に更新を通知中...")
+                self.parent_controller.force_refresh_templates()

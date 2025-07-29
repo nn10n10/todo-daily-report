@@ -33,7 +33,6 @@ DEFAULT_TEMPLATE = {
                     '　　　　予定期間：{start_date} ～ {due_date}\n'
                     '　　　　実績期間：{actual_period}\n'
                     '　　　　実績時間：{actual_time:.1f} h\n'
-                    '　　　　遅れ要因：特になし\n'
                     '　　　　コメント：{comment}\n',
     
     # コメント履歴のヘッダーフォーマット
@@ -82,26 +81,34 @@ AVAILABLE_TEMPLATES = {
 # カスタムテンプレートの読み込み
 def load_custom_templates():
     """カスタムテンプレートをJSONファイルから読み込む"""
+    global AVAILABLE_TEMPLATES
     try:
+        # AVAILABLE_TEMPLATESを基本テンプレートでリセット
+        AVAILABLE_TEMPLATES.clear()
+        AVAILABLE_TEMPLATES.update({
+            'デフォルト': DEFAULT_TEMPLATE,
+            'カスタム1': CUSTOM_TEMPLATE_1,
+        })
+
         # 現在のファイルの場所からパスを取得
         current_dir = os.path.dirname(os.path.abspath(__file__))
         custom_templates_path = os.path.join(current_dir, "custom_templates.json")
-        
+
         print(f"カスタムテンプレートのパス: {custom_templates_path}")
-        
+
         if os.path.exists(custom_templates_path):
             with open(custom_templates_path, 'r', encoding='utf-8') as f:
                 custom_templates = json.load(f)
-                
+
                 print(f"読み込んだテンプレート: {list(custom_templates.keys())}")
-                
+
                 # テンプレートの検証と修正
                 required_sections = [
-                    'project_title', 'task_title', 'task_details', 
+                    'project_title', 'task_title', 'task_details',
                     'comment_history_header', 'comment_entry',
                     'task_separator', 'project_separator'
                 ]
-                
+
                 # すべてのテンプレートを検証
                 for template_name, template in list(custom_templates.items()):
                     # 欠けているセクションがあれば、デフォルト値で補完
@@ -109,16 +116,16 @@ def load_custom_templates():
                         if section not in template or template[section] is None:
                             print(f"警告: テンプレート '{template_name}' に '{section}' が不足しています。デフォルト値を使用します。")
                             template[section] = DEFAULT_TEMPLATE[section]
-                    
+
                     # project_title で不適切な変数が使用されていないか確認
                     project_title = template.get('project_title', '')
                     if '{title}' in project_title:
                         print(f"警告: テンプレート '{template_name}' の project_title に 'title' が使用されています。")
                         template['project_title'] = project_title.replace('{title}', '{project_name}')
-                
+
                 # 読み込んだテンプレートを利用可能なテンプレートに追加
                 AVAILABLE_TEMPLATES.update(custom_templates)
-                
+
                 print(f"{len(custom_templates)}個のカスタムテンプレートを読み込みました")
                 print(f"利用可能なテンプレート: {list(AVAILABLE_TEMPLATES.keys())}")
         else:
