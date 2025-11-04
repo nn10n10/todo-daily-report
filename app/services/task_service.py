@@ -3,6 +3,7 @@ from sqlalchemy import or_, and_, func as sql_func, cast, Date as SQLDate
 from app.database.db import SessionLocal
 from app.models.task import Task
 from app.models.comment import Comment
+from app.utils.project_manager import get_custom_projects
 from datetime import datetime, date, timedelta
 from typing import List, Optional
 
@@ -201,13 +202,31 @@ class TaskService:
         db = SessionLocal()
         try:
             projects = db.query(Task.project).distinct().filter(Task.project != None).all()
-            
+
             project_names = [p[0] for p in projects if p[0]]
-            project_names.sort() 
-            
-            project_names.insert(0, "なし")
-            
-            return project_names
+            custom_projects = get_custom_projects()
+
+            combined = []
+            seen = set()
+
+            def _add(name: str):
+                lowered = name.lower()
+                if lowered not in seen:
+                    seen.add(lowered)
+                    combined.append(name)
+
+            for name in custom_projects:
+                if name:
+                    _add(name.strip())
+
+            for name in project_names:
+                if name:
+                    _add(name.strip())
+
+            combined.sort()
+            combined.insert(0, "なし")
+
+            return combined
         finally:
             db.close()
 

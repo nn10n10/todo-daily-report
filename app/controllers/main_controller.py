@@ -11,6 +11,7 @@ from app.controllers.comment_controller import CommentController
 from app.controllers.reminder_controller import ReminderController
 from app.controllers.report_controller import ReportController
 from app.utils.theme_manager import set_current_theme, apply_theme, get_current_theme
+from app.utils.project_manager import add_custom_project, rename_custom_project, remove_custom_project
 from app.services.reminder_service import ReminderService, ReminderSettings, load_custom_reminder_settings
 from app.database.reminder_manager import get_reminder_settings
 
@@ -234,6 +235,8 @@ class MainController(QObject):
                     updated = self.task_service.update_task(task_item.id, project=new_project_name)
                     if updated:
                         updated_count +=1
+
+                rename_custom_project(old_project_name, new_project_name)
                 
                 print(f"Renamed project '{old_project_name}' to '{new_project_name}' for {updated_count} tasks.")
                 self.load_initial_data() 
@@ -267,6 +270,7 @@ class MainController(QObject):
                     updated = self.task_service.update_task(task_item.id, project=None) # Set project to None
                     if updated:
                         updated_count +=1
+                remove_custom_project(project_name)
                 print(f"Removed project '{project_name}' from {updated_count} tasks.")
                 self.load_initial_data()
                 
@@ -331,5 +335,28 @@ class MainController(QObject):
             self.error_occurred.emit(f"日報生成ツールの起動に失敗しました: {e}")
             print(f"Error opening daily report tool: {e}")
 
-    def add_project_dialog(self): 
-        self.error_occurred.emit("プロジェクトはタスク編集時に新しい名前を指定することで追加されます。")
+    def add_project_dialog(self):
+        new_project_name, ok = QInputDialog.getText(self.view, 'プロジェクト追加', '新しいプロジェクト名を入力:')
+        if not ok:
+            return
+
+        if new_project_name is None:
+            new_project_name = ''
+        new_project_name = new_project_name.strip()
+
+        if not new_project_name:
+            self.error_occurred.emit("プロジェクト名を入力してください。")
+            return
+
+        existing_names = [name for name in self.task_service.get_all_project_names() if name != "なし"]
+        if any(name.lower() == new_project_name.lower() for name in existing_names):
+            self.error_occurred.emit(f"プロジェクト '{new_project_name}' は既に存在します。")
+            return
+
+        if not add_custom_project(new_project_name):
+            self.error_occurred.emit(f"プロジェクト '{new_project_name}' を追加できませんでした。既に存在する可能性があります。")
+            return
+
+        QMessageBox.information(self.view, 'プロジェクト追加', f"プロジェクト '{new_project_name}' を追加しました。")
+        projects = self.task_service.get_all_project_names()
+        self.project_list_updated.emit(projects)
